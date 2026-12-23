@@ -1412,11 +1412,11 @@ if ($data !== null) {
             ),
         );
     }
-    // FEAT(diag): top-3 najgorsze podsieci wg health score jako alerty na podsumowaniu.
+    // FEAT(diag): top-3 najgorsze podsieci wg health score na podsumowaniu. Pozycja informacyjna, nie zmienia statusu:
+    // health jest względny, więc najgorsza podsieć ma zawsze >= 50. O statusie decydują progi z historii.
     foreach ($worst_subnets as $sn) {
         $alerts[] = array(
-            'level' => $sn['health'] >= 60 ? 'bad' : ($sn['health'] >= 30 ? 'warn' : 'info'),
-            'view' => 'subnets', 'q' => $sn['cidr'],
+            'level' => 'info', 'view' => 'subnets', 'q' => $sn['cidr'],
             'text' => sprintf(
                 trans('Podsieć %s — health %d/100: %d błędów, awaria: %d, Δ: %s.'),
                 ($subnet_label_by_cidr[$sn['cidr']] ?? $sn['cidr']) . ' (' . $sn['cidr'] . ')',

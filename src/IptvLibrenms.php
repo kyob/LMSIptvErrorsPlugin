@@ -45,6 +45,7 @@ class IptvLibrenms
     private $cache_ttl;
     private $dir;
     private static $jsonCache = array();
+    private static $failedNow = false; // błąd API w tym requeście: także force nie pyta ponownie
 
     public function __construct()
     {
@@ -84,7 +85,7 @@ class IptvLibrenms
         $cache = is_array($cache) && isset($cache['map']) && is_array($cache['map']) ? $cache : array('fetched' => 0, 'map' => array());
         $now = time();
         $force = $force && (!$cache['fetched'] || ($now - (int) $cache['fetched']) >= self::FORCE_MIN_AGE);
-        $failed = $force ? null : $this->recentFailure();
+        $failed = $this->backoff($force);
 
         // PERF: wszystkie nieświeże MAC-i jednym batch'em równoległym (curl_multi), nie po kolei.
         // Sekwencyjnie ~100 MAC-ów × 2 requesty blokowało stronę na minuty.
@@ -94,7 +95,7 @@ class IptvLibrenms
             if ($m === '') {
                 continue;
             }
-            $fresh = isset($cache['map'][$m]) && $cache['fetched'] && ($now - (int) $cache['fetched']) < $this->cache_ttl;
+            $fresh = $this->isFresh($cache, $m, $now);
             if ($force || !$fresh) {
                 if ($failed) {
                     // Backoff aktywny: zostawiamy ostatni znany wynik (albo null), nie pytamy API.
@@ -112,11 +113,20 @@ class IptvLibrenms
             } catch (Throwable $e) {
                 error_log('[LMSIptvErrorsPlugin] librenms: ' . $e->getMessage());
                 $this->markFailure($e->getMessage());
-                $found = array();
+                // Błąd: ostatni znany wynik, cache i backoff bez zmian.
+                foreach ($missing as $m => $_) {
+                    $out[$m] = $cache['map'][$m] ?? null;
+                }
+                return $out;
             }
             foreach ($missing as $m => $_) {
-                $out[$m] = $found[$m] ?? ($cache['map'][$m] ?? null);
+                if (!array_key_exists($m, $found)) {
+                    $out[$m] = $cache['map'][$m] ?? null; // błąd tego MAC-a: ostatni znany wynik, ponowimy
+                    continue;
+                }
+                $out[$m] = $found[$m];
                 $cache['map'][$m] = $out[$m];
+                $cache['ts'][$m] = $now;
             }
             $cache['fetched'] = $now;
             $this->writeJson('librenms.json', $cache);
@@ -130,7 +140,9 @@ class IptvLibrenms
      * Dwa etapy: najpierw /ports?mac= dla wszystkich MAC-ów naraz, potem /devices/{id}
      * dla unikalnych device_id naraz. Limit współbieżności CONCURRENCY.
      *
-     * @return array mac => ['switch','port','location','source'] | null
+     * Błąd pojedynczego zapytania pomija tylko dany MAC (brak klucza w wyniku). Wyjątek dopiero, gdy padły wszystkie.
+     *
+     * @return array mac => ['switch','port','location','source'] | null (404: MAC poza FDB)
      */
     protected function lookupMacsBatch(array $macs)
     {
@@ -141,7 +153,22 @@ class IptvLibrenms
         foreach ($macs as $m) {
             $fdbUrls[$m] = $this->url . '/ports/mac/' . urlencode($m);
         }
-        $fdbRes = $this->fetchJsonMulti($fdbUrls);
+        $fdbRes = $this->fetchJsonMulti($fdbUrls, false);
+        $hard = array();
+        foreach ($macs as $m) {
+            $err = isset($fdbRes[$m]) ? ($fdbRes[$m]['error'] ?? null) : 'brak odpowiedzi';
+            if ($err !== null && (int) ($fdbRes[$m]['code'] ?? 0) !== 404) {
+                $hard[$m] = $err;
+            }
+        }
+        if ($hard) {
+            $msg = 'LibreNMS API: ' . reset($hard) . ' (' . key($hard) . '), błędów: ' . count($hard) . '/' . count($macs);
+            if (count($hard) === count($macs)) {
+                throw new RuntimeException($msg);
+            }
+            error_log('[LMSIptvErrorsPlugin] librenms: ' . $msg);
+            $macs = array_values(array_diff($macs, array_keys($hard)));
+        }
         // Zbierz wybrane wpisy per MAC + unikalne device_id do ewentualnego doprecyzowania.
         $chosenByMac = array();
         $deviceIds = array();
@@ -184,7 +211,7 @@ class IptvLibrenms
             foreach (array_keys($deviceIds) as $did) {
                 $devUrls[$did] = $this->url . '/devices/' . $did;
             }
-            $devRes = $this->fetchJsonMulti($devUrls);
+            $devRes = $this->fetchJsonMulti($devUrls, false);
         }
         $out = array();
         foreach ($macs as $m) {
@@ -197,6 +224,10 @@ class IptvLibrenms
             $switch = (string) ($chosen['device']['hostname'] ?? '');
             $location = (string) ($chosen['device']['location'] ?? '');
             $port = (string) ($chosen['ifName'] ?? $chosen['ifDescr'] ?? ($chosen['port']['ifName'] ?? ''));
+            if (isset($devRes[$did]['error']) && (int) ($devRes[$did]['code'] ?? 0) !== 404) {
+                error_log('[LMSIptvErrorsPlugin] librenms: device ' . $did . ': ' . $devRes[$did]['error']);
+                continue;
+            }
             if ($did > 0 && isset($devRes[$did])) {
                 // /devices/{id} zwraca {"status":"ok","devices":[{...}]} — pierwszy element listy.
                 $dev = $devRes[$did]['devices'][0] ?? ($devRes[$did]['data'] ?? $devRes[$did]);
@@ -328,6 +359,9 @@ class IptvLibrenms
             && ($force || ($now - (int) $cache['fetched']) < $this->cache_ttl)) {
             return empty($cache['missing']) ? $cache['map'] : null;
         }
+        if ($this->backoff($force)) {
+            return is_array($cache) && isset($cache['map']) && empty($cache['missing']) ? $cache['map'] : null;
+        }
         try {
             $res = $this->fetchJson($this->url . '/resources/locations');
             $map = array();
@@ -382,7 +416,7 @@ class IptvLibrenms
         if ($fresh) {
             return $this->eventsWithinHours($cache['events'], $hours, $now);
         }
-        $failed = $force ? null : $this->recentFailure();
+        $failed = $this->backoff($force);
         if ($failed) {
             // Backoff aktywny: zwracamy ostatni znany cache, nie pytamy API.
             return $this->eventsWithinHours($cache['events'], $hours, $now);
@@ -576,14 +610,13 @@ class IptvLibrenms
             : array('fetched' => 0, 'hosts' => array());
         $now = time();
         $force = $force && (!$cache['fetched'] || ($now - (int) $cache['fetched']) >= self::FORCE_MIN_AGE);
-        $fresh_all = !$force && $cache['fetched'] && ($now - (int) $cache['fetched']) < $this->cache_ttl;
-        $failed = $force ? null : $this->recentFailure();
+        $failed = $this->backoff($force);
 
         $out = array();
         $missing = array();
         foreach (array_keys($hosts) as $h) {
-            if ($fresh_all && isset($cache['hosts'][$h])) {
-                $out[$h] = $cache['hosts'][$h];
+            if (!$force && $this->isFresh($cache, $h, $now)) {
+                $out[$h] = $cache['hosts'][$h] ?? null;
             } elseif ($failed) {
                 // Backoff aktywny: ostatni znany wynik (albo null), bez pytania API.
                 $out[$h] = $cache['hosts'][$h] ?? null;
@@ -606,9 +639,12 @@ class IptvLibrenms
                     if ((int) ($resp['code'] ?? 0) !== 404) {
                         $hard_errors++;
                         error_log('[LMSIptvErrorsPlugin] librenms portstats: ' . $h . ': ' . $resp['error']);
+                        $out[$h] = $cache['hosts'][$h] ?? null;
+                        continue;
                     }
-                    $out[$h] = $cache['hosts'][$h] ?? null;
-                    $cache['hosts'][$h] = $out[$h];
+                    $out[$h] = null;
+                    $cache['hosts'][$h] = null;
+                    $cache['ts'][$h] = $now;
                     continue;
                 }
                 $ports_raw = $resp['ports'] ?? ($resp['data'] ?? array());
@@ -640,6 +676,7 @@ class IptvLibrenms
                 }
                 $out[$h] = array('device_id' => $device_id, 'ports' => $ports);
                 $cache['hosts'][$h] = $out[$h];
+                $cache['ts'][$h] = $now;
             }
             $cache['fetched'] = $now;
             try {
@@ -647,12 +684,7 @@ class IptvLibrenms
             } catch (Throwable $e) {
                 error_log('[LMSIptvErrorsPlugin] ' . $e->getMessage());
             }
-            // Backoff tylko gdy padło wszystko (żaden switch nie odpowiedział poprawnie).
-            if ($hard_errors === count($missing)) {
-                $this->markFailure('LibreNMS portstats niedostępny dla wszystkich hostów');
-            } else {
-                $this->markFailure(null);
-            }
+            $this->markBatch($hard_errors, count($missing), 'LibreNMS portstats niedostępny dla wszystkich hostów');
         }
         return $out;
     }
@@ -661,7 +693,7 @@ class IptvLibrenms
      * FEAT(port-level): flapy portów per switch — eventlog type='interface' (reference = port_id),
      * GET /logs/eventlog/{hostname} per switch (batch). Agregacja per reference: liczba zdarzeń
      * w oknie $hours + ostatnie zdarzenia. Cache librenms-flaps.json trzyma surowe zdarzenia
-     * z najszerszego dotąd okna ('hours' w cache) — świeży gdy pokrywa żądane $hours.
+     * z najszerszego dotąd okna ('span' per switch) — świeży gdy pokrywa żądane $hours.
      * Wynik: mapa hostname => ['total'=>int, 'by_port'=>[port_id=>['count'=>int,'last_ts'=>int,'events'=>[...]]]]
      *
      * @param array $hostnames
@@ -685,18 +717,15 @@ class IptvLibrenms
         $cache = $this->readJson('librenms-flaps.json');
         $cache = is_array($cache) && isset($cache['hosts']) && is_array($cache['hosts'])
             ? $cache
-            : array('fetched' => 0, 'hours' => 0, 'hosts' => array());
+            : array('fetched' => 0, 'hosts' => array());
         $now = time();
         $force = $force && (!$cache['fetched'] || ($now - (int) $cache['fetched']) >= self::FORCE_MIN_AGE);
-        // Cache liczy się tylko gdy pokrywa żądany zakres godzin (jak getRecentPortEvents).
-        $fresh_all = !$force && $cache['fetched'] && ($now - (int) $cache['fetched']) < $this->cache_ttl
-            && (int) ($cache['hours'] ?? 0) >= $hours;
-        $failed = $force ? null : $this->recentFailure();
+        $failed = $this->backoff($force);
 
         $out = array();
         $missing = array();
         foreach (array_keys($hosts) as $h) {
-            if ($fresh_all && isset($cache['hosts'][$h])) {
+            if (!$force && $this->isFresh($cache, $h, $now, $hours) && isset($cache['hosts'][$h])) {
                 $out[$h] = $this->aggregateFlaps($cache['hosts'][$h]['events'] ?? array(), $hours, $now);
             } elseif ($failed) {
                 $out[$h] = $this->aggregateFlaps($cache['hosts'][$h]['events'] ?? array(), $hours, $now);
@@ -705,24 +734,24 @@ class IptvLibrenms
             }
         }
         if ($missing) {
-            $from = date('Y-m-d H:i:s', $now - max($hours, (int) ($cache['hours'] ?? 0) ?: $hours) * 3600);
             $urls = array();
+            $spans = array(); // najszersze dotąd okno per switch (24 h i 7 d korzystają z jednego cache)
             foreach (array_keys($missing) as $h) {
+                $spans[$h] = max($hours, (int) ($cache['span'][$h] ?? 0));
                 $urls[$h] = $this->url . '/logs/eventlog/' . rawurlencode($h) . '?' . http_build_query(array(
-                    'from' => $from,
+                    'from' => date('Y-m-d H:i:s', $now - $spans[$h] * 3600),
                     'limit' => self::EVENTLOG_LIMIT,
                     'type' => 'interface',
                     'sortorder' => 'DESC',
                 ));
             }
             $res = $this->fetchJsonMulti($urls, false);
+            $hard_errors = 0;
             foreach ($missing as $h => $_) {
                 $resp = $res[$h] ?? array('error' => 'brak odpowiedzi');
-                if (isset($resp['error'])) {
-                    if ((int) ($resp['code'] ?? 0) !== 404) {
-                        error_log('[LMSIptvErrorsPlugin] librenms flaps: ' . $h . ': ' . $resp['error']);
-                    }
-                    $cache['hosts'][$h] = $cache['hosts'][$h] ?? array('events' => array());
+                if (isset($resp['error']) && (int) ($resp['code'] ?? 0) !== 404) {
+                    $hard_errors++;
+                    error_log('[LMSIptvErrorsPlugin] librenms flaps: ' . $h . ': ' . $resp['error']);
                 } else {
                     $rows = $resp['logs'] ?? ($resp['data'] ?? array());
                     if (!is_array($rows)) {
@@ -752,17 +781,18 @@ class IptvLibrenms
                         $events[] = array('ts' => $ts, 'port' => $ref, 'state' => $state, 'msg' => $msg);
                     }
                     $cache['hosts'][$h] = array('events' => $events);
+                    $cache['ts'][$h] = $now;
+                    $cache['span'][$h] = $spans[$h];
                 }
                 $out[$h] = $this->aggregateFlaps($cache['hosts'][$h]['events'] ?? array(), $hours, $now);
             }
             $cache['fetched'] = $now;
-            $cache['hours'] = max($hours, (int) ($cache['hours'] ?? 0));
             try {
                 $this->writeJson('librenms-flaps.json', $cache);
-                $this->markFailure(null);
             } catch (Throwable $e) {
                 error_log('[LMSIptvErrorsPlugin] ' . $e->getMessage());
             }
+            $this->markBatch($hard_errors, count($missing), 'LibreNMS eventlog niedostępny dla wszystkich hostów');
         }
         return $out;
     }
@@ -833,17 +863,15 @@ class IptvLibrenms
         $cache = $this->readJson('librenms-syslog.json');
         $cache = is_array($cache) && isset($cache['hosts']) && is_array($cache['hosts'])
             ? $cache
-            : array('fetched' => 0, 'hours' => 0, 'hosts' => array());
+            : array('fetched' => 0, 'hosts' => array());
         $now = time();
         $force = $force && (!$cache['fetched'] || ($now - (int) $cache['fetched']) >= self::FORCE_MIN_AGE);
-        $fresh_all = !$force && $cache['fetched'] && ($now - (int) $cache['fetched']) < $this->cache_ttl
-            && (int) ($cache['hours'] ?? 0) >= $hours;
-        $failed = $force ? null : $this->recentFailure();
+        $failed = $this->backoff($force);
 
         $out = array();
         $missing = array();
         foreach (array_keys($hosts) as $h) {
-            if ($fresh_all && isset($cache['hosts'][$h])) {
+            if (!$force && $this->isFresh($cache, $h, $now, $hours) && isset($cache['hosts'][$h])) {
                 $out[$h] = $this->syslogWithinHours($cache['hosts'][$h], $hours, $now);
             } elseif ($failed) {
                 $out[$h] = $this->syslogWithinHours($cache['hosts'][$h] ?? array('device_id' => 0, 'events' => array()), $hours, $now);
@@ -858,6 +886,7 @@ class IptvLibrenms
                 ? $stats_cache['hosts'] : array();
             $device_ids = array();
             $need_dev = array();
+            $dev_errors = array(); // host => błąd twardy przy pobieraniu device_id
             foreach (array_keys($missing) as $h) {
                 $did = (int) ($stats_hosts[$h]['device_id'] ?? 0);
                 if ($did > 0) {
@@ -879,6 +908,8 @@ class IptvLibrenms
                         if (is_array($dev)) {
                             $device_ids[$h] = (int) ($dev['device_id'] ?? 0);
                         }
+                    } elseif ((int) ($resp['code'] ?? 0) !== 404) {
+                        $dev_errors[$h] = $resp['error'];
                     }
                     if (!isset($device_ids[$h])) {
                         $device_ids[$h] = 0;
@@ -900,13 +931,18 @@ class IptvLibrenms
                 ));
             }
             $res = $urls ? $this->fetchJsonMulti($urls, false) : array();
+            $hard_errors = 0;
             foreach ($missing as $h => $_) {
                 $did = (int) ($device_ids[$h] ?? 0);
-                if ($did <= 0 || !isset($res[$h]) || isset($res[$h]['error'])) {
-                    if (isset($res[$h]['error']) && (int) ($res[$h]['code'] ?? 0) !== 404) {
-                        error_log('[LMSIptvErrorsPlugin] librenms syslog: ' . $h . ': ' . $res[$h]['error']);
-                    }
-                    $cache['hosts'][$h] = $cache['hosts'][$h] ?? array('device_id' => $did, 'events' => array());
+                $err = $dev_errors[$h] ?? null;
+                if ($did > 0 && !isset($res[$h])) {
+                    $err = 'brak odpowiedzi';
+                } elseif (isset($res[$h]['error']) && (int) ($res[$h]['code'] ?? 0) !== 404) {
+                    $err = $res[$h]['error'];
+                }
+                if ($err !== null) {
+                    $hard_errors++;
+                    error_log('[LMSIptvErrorsPlugin] librenms syslog: ' . $h . ': ' . $err);
                 } else {
                     $rows = $res[$h]['logs'] ?? ($res[$h]['data'] ?? array());
                     if (!is_array($rows)) {
@@ -936,17 +972,18 @@ class IptvLibrenms
                         );
                     }
                     $cache['hosts'][$h] = array('device_id' => $did, 'events' => $events);
+                    $cache['ts'][$h] = $now;
+                    $cache['span'][$h] = $hours;
                 }
-                $out[$h] = $this->syslogWithinHours($cache['hosts'][$h], $hours, $now);
+                $out[$h] = $this->syslogWithinHours($cache['hosts'][$h] ?? array('device_id' => $did, 'events' => array()), $hours, $now);
             }
             $cache['fetched'] = $now;
-            $cache['hours'] = max($hours, (int) ($cache['hours'] ?? 0));
             try {
                 $this->writeJson('librenms-syslog.json', $cache);
-                $this->markFailure(null);
             } catch (Throwable $e) {
                 error_log('[LMSIptvErrorsPlugin] ' . $e->getMessage());
             }
+            $this->markBatch($hard_errors, count($missing), 'LibreNMS syslog niedostępny dla wszystkich hostów');
         }
         return $out;
     }
@@ -1025,11 +1062,11 @@ class IptvLibrenms
             : array('fetched' => 0, 'map' => array());
         $now = time();
         $force = $force && (!$cache['fetched'] || ($now - (int) $cache['fetched']) >= self::FORCE_MIN_AGE);
-        $failed = $force ? null : $this->recentFailure();
+        $failed = $this->backoff($force);
 
         $missing = array();
         foreach (array_keys($list) as $m) {
-            $fresh = isset($cache['map'][$m]) && $cache['fetched'] && ($now - (int) $cache['fetched']) < $this->cache_ttl;
+            $fresh = $this->isFresh($cache, $m, $now);
             if ($force || !$fresh) {
                 if ($failed) {
                     $out[$m] = $cache['map'][$m] ?? null;
@@ -1046,14 +1083,17 @@ class IptvLibrenms
                 $urls[$m] = $this->url . '/resources/fdb/' . urlencode($m) . '/detail';
             }
             $res = $this->fetchJsonMulti($urls, false);
+            $hard_errors = 0;
             foreach ($missing as $m => $_) {
                 $resp = $res[$m] ?? array('error' => 'brak odpowiedzi');
-                if (isset($resp['error'])) {
-                    if ((int) ($resp['code'] ?? 0) !== 404) {
-                        error_log('[LMSIptvErrorsPlugin] librenms fdb: ' . $m . ': ' . $resp['error']);
-                    }
-                    // 404 = MAC nieobecny w FDB — null, nie błąd.
+                if (isset($resp['error']) && (int) ($resp['code'] ?? 0) !== 404) {
+                    $hard_errors++;
+                    error_log('[LMSIptvErrorsPlugin] librenms fdb: ' . $m . ': ' . $resp['error']);
                     $out[$m] = $cache['map'][$m] ?? null;
+                    continue;
+                }
+                if (isset($resp['error'])) {
+                    $out[$m] = null; // 404 = MAC nieobecny w FDB — null, nie błąd.
                 } else {
                     $rows = $resp['ports_fdb'] ?? ($resp['data'] ?? array());
                     if (!is_array($rows)) {
@@ -1080,14 +1120,15 @@ class IptvLibrenms
                     $out[$m] = array('ports' => $ports, 'multi' => count($seen) > 1);
                 }
                 $cache['map'][$m] = $out[$m];
+                $cache['ts'][$m] = $now;
             }
             $cache['fetched'] = $now;
             try {
                 $this->writeJson('librenms-fdb.json', $cache);
-                $this->markFailure(null);
             } catch (Throwable $e) {
                 error_log('[LMSIptvErrorsPlugin] ' . $e->getMessage());
             }
+            $this->markBatch($hard_errors, count($missing), 'LibreNMS FDB niedostępny');
         }
         return $out;
     }
@@ -1122,6 +1163,34 @@ class IptvLibrenms
         return $json;
     }
 
+    /**
+     * Czy wstrzymać zapytania: force omija backoff z poprzednich requestów, ale nie błąd z bieżącego.
+     */
+    private function backoff($force)
+    {
+        return $force && !self::$failedNow ? null : $this->recentFailure();
+    }
+
+    /**
+     * Świeżość pojedynczego wpisu cache ('ts' per klucz). Wspólne 'fetched' nie wystarcza:
+     * dopisanie jednego klucza odmładzałoby wszystkie pozostałe. Null (404) też jest świeżym wynikiem.
+     *
+     * @param int $hours wymagane okno zdarzeń (0 = nie dotyczy)
+     */
+    private function isFresh(array $cache, $key, $now, $hours = 0)
+    {
+        return isset($cache['ts'][$key]) && ($now - (int) $cache['ts'][$key]) < $this->cache_ttl
+            && (int) ($cache['span'][$key] ?? 0) >= $hours;
+    }
+
+    /**
+     * Backoff po batchu: tylko gdy każde zapytanie padło twardym błędem (404 to poprawna odpowiedź).
+     */
+    private function markBatch($hard_errors, $total, $message)
+    {
+        $this->markFailure($hard_errors > 0 && $hard_errors === $total ? $message : null);
+    }
+
     private function recentFailure()
     {
         $f = $this->readJson('fail-librenms.json');
@@ -1133,6 +1202,7 @@ class IptvLibrenms
 
     private function markFailure($message)
     {
+        self::$failedNow = $message !== null;
         try {
             if ($message === null) {
                 @unlink($this->dir . DIRECTORY_SEPARATOR . 'fail-librenms.json');
