@@ -164,7 +164,7 @@ Test ręczny, z katalogu wtyczki: `sudo -u apache php bin/lms-iptv-errors-collec
 **Narzędzia w widokach szczegółów:**
 
 - Filtr tekstowy zapisuje się w adresie (`&q=`). Klawisz `/` ustawia w nim kursor.
-- „Tylko z błędami” jest domyślnie włączone. Widoki „Awarie” i „Porty” nie mają tego filtra.
+- „Tylko z błędami” jest domyślnie włączone. W widoku „Porty” obejmuje też flapy z 7 dni i ukrywa porty, które tylko nie mają linku. Widok „Awarie” nie ma tego filtra.
 - Kliknięcie nagłówka sortuje tabelę. Kliknięcie adresu MAC kopiuje go.
 - Mapy mają widok punktów i heatmapę. `&group=switch|subnet|location` grupuje dekodery.
 

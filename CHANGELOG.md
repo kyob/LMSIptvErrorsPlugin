@@ -14,7 +14,7 @@
 - Trzy podsieci z najwyższym health to informacja, nie zmieniają statusu.
 - `history_interval` ma minimum 300 s.
 - Podsumowanie podaje wiek danych szczegółowych, po godzinie pokazuje „—”.
-- Widoki Awarie i Porty nie mają filtra „Tylko z błędami”.
+- Widok Awarie nie ma filtra „Tylko z błędami”. W Portach filtr obejmuje błędy i flapy.
 - Nowe README ze zrzutami.
 
 ### Naprawiono
