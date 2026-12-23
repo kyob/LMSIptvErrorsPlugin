@@ -927,13 +927,13 @@ if ($data !== null) {
                     $stb_err_by_switch[$sw]++;
                 }
             }
-            foreach ($port_events as $ev) {
-                $host = mb_strtolower(trim((string) ($ev['hostname'] ?? '')));
+            foreach ($port_events as $port_ev) {
+                $host = mb_strtolower(trim((string) ($port_ev['hostname'] ?? '')));
                 $flaps[] = array(
-                    'ts' => (int) ($ev['ts'] ?? 0),
-                    'hostname' => (string) ($ev['hostname'] ?? ''),
-                    'port' => (string) (($ev['ifName'] ?? '') !== '' ? $ev['ifName'] : '#' . ($ev['port'] ?? '')),
-                    'type' => (string) ($ev['type'] ?? ''), // up | down | flap
+                    'ts' => (int) ($port_ev['ts'] ?? 0),
+                    'hostname' => (string) ($port_ev['hostname'] ?? ''),
+                    'port' => (string) (($port_ev['ifName'] ?? '') !== '' ? $port_ev['ifName'] : '#' . ($port_ev['port'] ?? '')),
+                    'type' => (string) ($port_ev['type'] ?? ''), // up | down | flap
                     'stb_errors' => $host !== '' ? ($stb_err_by_switch[$host] ?? 0) : 0,
                 );
             }
@@ -1006,8 +1006,8 @@ if ($data !== null) {
             if (!is_array($sl) || !isset($sl['events']) || !is_array($sl['events'])) {
                 continue;
             }
-            foreach ($sl['events'] as $ev) {
-                $pk = $port_key($ev['port'] ?? '');
+            foreach ($sl['events'] as $sys_ev) {
+                $pk = $port_key($sys_ev['port'] ?? '');
                 if ($pk === '') {
                     continue;
                 }
@@ -1015,8 +1015,8 @@ if ($data !== null) {
                 $n = count($groups);
                 for ($i = 0; $i < $n; $i++) {
                     $k = $host . '|' . implode('.', array_slice($groups, $i));
-                    if (!isset($syslog_idx[$k]) || (int) $ev['ts'] > (int) ($syslog_idx[$k]['ts'] ?? 0)) {
-                        $syslog_idx[$k] = $ev;
+                    if (!isset($syslog_idx[$k]) || (int) $sys_ev['ts'] > (int) ($syslog_idx[$k]['ts'] ?? 0)) {
+                        $syslog_idx[$k] = $sys_ev;
                     }
                 }
             }
