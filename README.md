@@ -132,13 +132,7 @@ Timer zapisuje migawkę co 5 minut. Bez niego migawki powstają tylko wtedy, gdy
    cp bin/lms-plugin-iptv-errors-collect.{service,timer} /etc/systemd/system/
    ```
 
-3. W skopiowanym pliku `.service` popraw `ReadWritePaths`. Wartość musi wskazywać istniejący katalog `storage` w LMS:
-
-   ```ini
-   ReadWritePaths=/var/www/html/lmsplus/storage/iptv-errors
-   ```
-
-   Jeśli masz inne ścieżki lub użytkownika, zmień też `User`, `WorkingDirectory` i `ExecStart`.
+3. Jeśli masz inne ścieżki lub użytkownika, zmień w skopiowanym pliku `.service`: `User`, `WorkingDirectory`, `ExecStart` i `ReadWritePaths`. Katalog w `ReadWritePaths` musi istnieć.
 
 4. Uruchom kolektor raz i włącz timer:
 
@@ -187,10 +181,10 @@ Test ręczny, z katalogu wtyczki: `sudo -u apache php bin/lms-iptv-errors-collec
 
 | Status | Znaczenie |
 |---|---|
-| 🟢 zielony | brak pozycji do sprawdzenia |
-| 🟡 żółty | co najmniej jedna pozycja do sprawdzenia |
+| 🟢 zielony | brak alarmów, błędy w normie |
+| 🟡 żółty | co najmniej jeden żółty alarm |
 | 🔴 czerwony | duży skok sumy błędów lub podsieć z alarmem w 2 kolejnych odczytach |
-| ⚪ szary | brak pozycji, ale historia jest za krótka do oceny progów |
+| ⚪ szary | brak alarmów, ale historia jest za krótka do oceny progów |
 
 Progi porównują udział podsieci lub grupy w sumie błędów z jej typowym udziałem. Dzięki temu wieczorny wzrost we wszystkich podsieciach nie wywołuje alarmu.
 
@@ -201,12 +195,12 @@ Progi porównują udział podsieci lub grupy w sumie błędów z jej typowym udz
 | Podsieć | ≥ 10 błędów i ≥ 2 × oczekiwana liczba + 3 | żółty, po 2 odczytach czerwony |
 | Grupa multicast | ≥ 40 błędów i ≥ 3 × oczekiwana liczba + 3, 2 odczyty z rzędu | żółty |
 | Awaria dekodera | API zgłasza awarię w podsieci | żółty |
-| 3 podsieci z najwyższym health | health ≥ 30; działa bez historii | żółty |
+| 3 podsieci z najwyższym health | health > 0; działa bez historii | informacja |
 | Dekoder z wieloma błędami | ≥ 20 błędów w jednym odczycie | informacja |
 
 Progi z historii działają od 6 h i 36 migawek. Migawki z sumą powyżej 500 nie wchodzą do bazy porównania. Progi dobrano na podstawie jednej doby u jednego operatora, więc sprawdź je na własnych danych.
 
-Najgorsza podsieć z błędami zawsze ma health co najmniej 50. Dlatego status jest żółty, gdy błędy ma choć jedna podsieć.
+Pozycje „informacja” nie zmieniają statusu. Health porównuje podsieci między sobą, więc najgorsza podsieć z błędami zawsze ma co najmniej 50.
 
 ### Progi w konfiguracji
 
@@ -334,7 +328,7 @@ Wtyczka zapisuje pliki w `storage/iptv-errors/` w katalogu LMS, z prawami `0600`
 | „Brak klucza API” | Ustaw `api_key` w sekcji `iptv-errors`. |
 | „API zwróciło HTTP 401” | Sprawdź klucz w portalu SGT i wpisz aktualny. |
 | „Nie można zapisać” lub „Nie można utworzyć katalogu” | Sprawdź właściciela katalogu i [SELinux](#selinux). |
-| Kolektor kończy się kodem `226/NAMESPACE` | Popraw `ReadWritePaths`: [Timer historii](#timer-historii), krok 3. |
+| Kolektor kończy się kodem `226/NAMESPACE` | Utwórz katalog roboczy i sprawdź `ReadWritePaths`: [Timer historii](#timer-historii), kroki 1 i 3. |
 | „Ostatnia migawka historii jest sprzed … min” | Sprawdź `systemctl status lms-plugin-iptv-errors-collect.timer` i `journalctl -u lms-plugin-iptv-errors-collect.service`. |
 | Szary status | Poczekaj 6 h na historię i sprawdź timer. |
 | Brak pozycji w menu | Sprawdź uprawnienie „Błędy IPTV” i włączenie wtyczki. |
