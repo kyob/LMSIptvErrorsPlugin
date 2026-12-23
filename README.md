@@ -1,236 +1,365 @@
 # LMSIptvErrorsPlugin
 
-Plugin LMS-PLUS dla NOC/ISP. Pokazuje błędy IPTV z monitoringu SGT: dekodery, podsieci, grupy multicast, modele i dekodery w stanie awaryjnym.
+![Licencja: GPL-2.0-only](https://img.shields.io/badge/licencja-GPL--2.0--only-blue)
+![PHP ≥ 8.1](https://img.shields.io/badge/PHP-%E2%89%A5%208.1-777bb4)
+![LMS-PLUS](https://img.shields.io/badge/LMS--PLUS-wtyczka-2e7d32)
 
-Menu: **TV → Błędy IPTV** (`?m=iptverrors`). Uprawnienie: `iptverrors_full_access`.
-Bez wtyczki `LMSJamboxPlugin` (sekcja TV) wpis trafia do menu **Sieci IP**.
+Wtyczka LMS-PLUS dla NOC/ISP. Pokazuje błędy IPTV z monitoringu SGT i łączy je z klientami, lokalizacjami i portami przełączników.
 
-<!-- Przed publikacją dodaj zrzut ekranu (bez danych klientów) jako docs/screenshot.png i odkomentuj:
-![Podsumowanie NOC](docs/screenshot.png?raw=true)
--->
+- **Podsumowanie dla NOC:** jeden ekran ze statusem i listą pozycji do sprawdzenia.
+- **Szczegóły:** podsieci, dekodery, grupy multicast, modele, awarie i klienci.
+- **Trendy:** wykres 24 h, zmiana względem ostatniej godziny i względem wczoraj.
+- **Lokalizacja:** mapa z danych LMS. Opcjonalnie mapa, flapy i błędy portów z LibreNMS.
+- **Karta klienta:** ramka „Błędy IPTV klienta” w LMS.
 
-Spis treści:
+![Podsumowanie dla NOC](docs/screenshot.png)
+
+<details>
+<summary>Zrzut ekranu: widok „Dekodery”</summary>
+
+![Widok Dekodery](docs/screenshot-devices.png)
+
+</details>
+
+<sub>Zrzuty pokazują fikcyjne dane, bez menu LMS.</sub>
+
+## Spis treści
 
 - [Wymagania](#wymagania)
 - [Instalacja](#instalacja)
+- [Ochrona danych w storage](#ochrona-danych-w-storage)
 - [Konfiguracja](#konfiguracja)
-- [Co pokazuje strona](#co-pokazuje-strona)
-- [Progi alarmów](#progi-alarmów)
+- [Timer historii](#timer-historii)
+- [Widoki](#widoki)
+- [Status i progi alarmów](#status-i-progi-alarmów)
+- [Integracja z LibreNMS](#integracja-z-librenms)
 - [Źródła danych](#źródła-danych)
 - [Pliki robocze](#pliki-robocze)
-- [Timer historii](#timer-historii)
 - [Ograniczenia](#ograniczenia)
-- [Błąd zapisu w storage (SELinux)](#błąd-zapisu-w-storage-selinux)
 - [Rozwiązywanie problemów](#rozwiązywanie-problemów)
 - [Licencja](#licencja)
 
 ## Wymagania
 
-- LMS-PLUS z PHP 8.x i rozszerzeniem `curl`.
-- Katalog `storage/` zapisywalny dla użytkownika WWW (np. `apache`).
-- Klucz API z portalu SGT (`https://portal.sgt.net.pl/`, „Dane do monitoringu w zewnętrznych systemach”).
-- Opcjonalnie `LMSJamboxPlugin` (dopasowanie klientów przez SMS SGT). Bez niego klientów szuka tylko po MAC z LMS.
-- Opcjonalnie systemd (timer historii).
+| Element | Wymagany | Uwagi |
+|---|---|---|
+| LMS-PLUS, PHP ≥ 8.1 z `curl` i `mbstring` | tak | |
+| Klucz API SGT | tak | [portal SGT](https://portal.sgt.net.pl/), „Dane do monitoringu w zewnętrznych systemach” |
+| Katalog `storage/` w LMS z prawem zapisu dla użytkownika WWW | tak | np. `apache` |
+| systemd | zalecany | timer historii |
+| `LMSJamboxPlugin` | opcjonalny | łączy dekodery z klientami przez SMS SGT. Bez niego wtyczka szuka klienta po MAC i IP z LMS. |
+| LibreNMS z API v0 | opcjonalny | lokalizacja dekoderów, flapy i błędy portów |
 
 ## Instalacja
 
-1. Skopiuj katalog `LMSIptvErrorsPlugin` do `plugins/` w katalogu LMS.
-2. Ustaw właściciela jak przy innych wtyczkach. Przy SELinux: `restorecon -R` na katalogu pluginu.
-3. Włącz: Konfiguracja → Wtyczki → „LMS IPTV Errors plugin”. Gdy go nie ma na liście: `sudo -u apache composer update --no-dev` w katalogu LMS.
-4. Zaimportuj ustawienia: Konfiguracja → Interfejs → Import, plik `configexport-iptv-errors-wartoscglobalna.ini`.
-5. Dodaj `api_key` w sekcji `iptv-errors` (Konfiguracja → Interfejs). Klucza nie ma w pliku ini.
-6. Nadaj użytkownikom uprawnienie „Błędy IPTV”.
-7. Opcjonalnie włącz timer historii (sekcja [Timer historii](#timer-historii)).
+Ścieżki w przykładach zakładają LMS w `/var/www/html/lmsplus` i użytkownika `apache`.
 
-Plugin nie zmienia schematu bazy. Zapisuje tylko zmienne w tabeli `uiconfig` (sekcja `iptv-errors`).
+1. Pobierz wtyczkę do katalogu `plugins/`:
+
+   ```bash
+   cd /var/www/html/lmsplus/plugins
+   git clone https://github.com/kyob/LMSIptvErrorsPlugin.git
+   chown -R apache:apache LMSIptvErrorsPlugin
+   ```
+
+2. Jeśli działa SELinux, przywróć konteksty: `/usr/sbin/restorecon -Rv LMSIptvErrorsPlugin`.
+3. Zablokuj dostęp HTTP do plików roboczych: [Ochrona danych w storage](#ochrona-danych-w-storage).
+4. Włącz „LMS IPTV Errors plugin” w **Konfiguracja → Wtyczki**. Jeśli nie ma go na liście, uruchom w katalogu LMS `sudo -u apache composer update --no-dev`.
+5. Zaimportuj `configexport-iptv-errors-wartoscglobalna.ini` w **Konfiguracja → Interfejs → Import**.
+6. Dodaj `api_key` w sekcji `iptv-errors` w **Konfiguracja → Interfejs**. Plik ini go nie zawiera.
+7. Nadaj użytkownikom uprawnienie „Błędy IPTV” (`iptverrors_full_access`).
+8. Włącz [timer historii](#timer-historii).
+
+Strona jest w menu **TV → Błędy IPTV** (`?m=iptverrors`). Bez `LMSJamboxPlugin` wpis jest w menu **Sieci IP**.
+
+Wtyczka nie zmienia schematu bazy.
+
+## Ochrona danych w storage
+
+> [!WARNING]
+> Zablokuj dostęp HTTP do `storage/iptv-errors/`. Pliki zawierają adresy MAC i IP, numery seryjne oraz dane klientów. Prawa `0600` ich nie chronią, bo serwer WWW działa jako właściciel plików.
+
+Przykład dla Apache, w konfiguracji vhosta:
+
+```apache
+<Directory "/var/www/html/lmsplus/storage/iptv-errors">
+    Require all denied
+</Directory>
+```
+
+Sprawdź konfigurację, przeładuj serwer i wykonaj test po pierwszym pobraniu danych:
+
+```bash
+/usr/sbin/apachectl configtest && systemctl reload httpd
+curl -s -o /dev/null -w '%{http_code}\n' https://ADRES-LMS/storage/iptv-errors/cache.json   # 403
+```
 
 ## Konfiguracja
 
-Ustawienia są w bazie (Konfiguracja → Interfejs, sekcja `iptv-errors`). Nie używaj `lms.ini`.
-Nie wpisuj klucza API do plików w katalogu pluginu — katalog `plugins/` leży w katalogu serwera WWW.
+Ustawienia są w bazie: **Konfiguracja → Interfejs**, sekcja `iptv-errors`. Nie wpisuj kluczy do plików w katalogu wtyczki, bo leży on w katalogu serwera WWW.
 
 | Zmienna | Opis | Domyślnie |
 |---|---|---|
-| `api_key` | klucz API SGT, tylko w nagłówku `X-API-Key` (wymagany) | brak |
+| `api_key` | klucz API SGT, wysyłany w nagłówku `X-API-Key` | brak, **wymagany** |
 | `url` | adres metryk | `https://device-errors-api.sgt.net.pl/api/metrics` |
-| `errors_url` | adres zdarzeń per dekoder | `url` z `/metrics` → `/errors` |
-| `cache_ttl` | cache metryk i zdarzeń, s | `30` |
-| `history_interval` | odstęp migawek historii, s | `300` |
-| `stb_cache_ttl` | cache listy dekoderów z SMS SGT, s | `600` |
-| `librenms_enabled` | włącza lokalizację dekoderów przez LibreNMS (domyślnie wyłączone — nie każdy ma LibreNMS) | `false` |
-| `librenms_url` | baza adresu REST API v0 LibreNMS | `https://librenms.alfa-system.net/api/v0` |
-| `librenms_api_token` | token API LibreNMS, nagłówek `X-Auth-Token` (ustaw ręcznie, nie ma w pliku ini) | brak |
-| `librenms_cache_ttl` | cache odpowiedzi LibreNMS per MAC, s | `600` |
-| `alert_threshold_*` | progi alarmów (patrz [Progi alarmów](#progi-alarmów)) | wartości z tabeli niżej |
+| `errors_url` | adres zdarzeń per dekoder | `url` z końcówką `/errors` zamiast `/metrics` |
+| `cache_ttl` | cache metryk, zdarzeń i widoków szczegółów, w sekundach | `30` |
+| `history_interval` | minimalny odstęp migawek zapisywanych przez stronę, w sekundach | `300` |
+| `stb_cache_ttl` | cache listy dekoderów z SMS SGT, w sekundach | `600` |
+| `librenms_enabled` | `1` włącza LibreNMS, `0` wyłącza. Nie wpisuj `false`: wtyczka odczyta to jako włączone. | wyłączone |
+| `librenms_url` | adres API, np. `https://librenms.example.com/api/v0` | **zawsze ustaw własny** |
+| `librenms_api_token` | token API, wysyłany w nagłówku `X-Auth-Token` | brak |
+| `librenms_cache_ttl` | cache odpowiedzi LibreNMS, w sekundach | `600` |
+| `alert_threshold_*` | [progi alarmów](#progi-w-konfiguracji) | patrz tabela progów |
 
-## Co pokazuje strona
-
-Pierwszy ekran to podsumowanie dla NOC. Zakładki u góry przełączają widoki szczegółów.
-
-**Podsumowanie** (`?m=iptverrors`):
-
-- **Status:** zielony (brak anomalii), żółty (do sprawdzenia), czerwony (wymaga reakcji), szary (historia < 6 h, progi nie działają).
-- **Kafelki:** suma błędów z Δ i wykresem 24 h, dekodery w awarii, podsieci z alarmem, grupy z alarmem.
-- **Wymaga reakcji:** karty alarmów z linkiem „Szczegóły”. Gdy brak: „Nic do zrobienia”.
-
-**Widoki** (`?m=iptverrors&view=...`):
-
-| `view` | Zawartość |
-|---|---|
-| `subnets` | podsieci: błędy, awarie, Δ, wykres 24 h |
-| `devices` | dekodery z ostatnich zdarzeń: MAC, IP, model, serial (link do SMS), podsieć, **lokalizacja** (LibreNMS → LMS → adres klienta), błędy, grupy, klient LMS (link), numer SMS |
-| `streams` | grupy multicast (15 największych, przycisk pokazuje wszystkie) |
-| `models` | modele: błędy, udział, stawka błędów (błędy / zarejestrowane w SMS), awarie, Δ |
-| `emg` | kandydaci na dekoder w stanie awaryjnym |
-| `loc_lms` | mapa + tabela korelacji dekoderów z przełącznikami LMS (`netdevices`: nazwa, adres, GPS) |
-| `loc_lnms` | mapa + tabela korelacji dekoderów z lokalizacjami LibreNMS (wymaga `librenms_enabled=1`; mapa tylko gdy API udostępnia `/resources/locations` z GPS). Dodatkowe kolumny per STB: błędy portu (ifInErrors+ifOutErrors), flapy portu 24 h, ostatni link up/down z syslog, plakietka FDB×>1 gdy MAC jest na więcej niż jednym porcie/switchu |
-| `ports` | diagnostyka port-level z LibreNMS (wymaga `librenms_enabled=1`): tabela problematycznych portów na switchach z dekoderami w błędach — patrz [Widok „Porty”](#widok-porty) |
-
-Narzędzia na każdym widoku: filtr tekstowy (`q` w URL), „Tylko z błędami”, auto-odświeżanie co 60 s, przycisk Odśwież, CSV przy tabelach, link do SMS SGT.
-
-## Widok „Porty” (diagnostyka port-level z LibreNMS)
-
-Zakładka **Porty** (`?m=iptverrors&view=ports`, widoczna tylko gdy `librenms_enabled=1`) pokazuje porty
-problematyczne na switchach, do których są podłączone dekodery z błędami (FDB LibreNMS): liczniki
-`ifInErrors`/`ifOutErrors`, flapy z eventlog (24 h / 7 d), status operacyjny, speed/duplex, `ifLastChange`,
- ostatni link up/down z syslog i liczba STB na porcie. Port „problematyczny” = ma błędy liczników, flapy
-w 7 d albo jest admin-up/oper-down. W widoku `loc_lnms` te same dane są kolumnami per wiersz STB
-(join MAC → FDB → port → statystyki); grupowanie `?group=switch|subnet|location` działa tam jak wcześniej.
-
-Wymagane configy (sekcja `iptv-errors`): `librenms_enabled=1`, `librenms_url`, `librenms_api_token`
-(nagłówek `X-Auth-Token`), `librenms_cache_ttl` (cache odpowiedzi, domyślnie 600 s).
-
-Źródła (wszystkie tylko przez API v0, tylko odczyt):
-
-- `GET /devices/{hostname}/ports?columns=ifName,ifOperStatus,ifAdminStatus,ifSpeed,ifDuplex,ifType,ifMtu,ifAlias,ifInErrors,ifOutErrors,ifInUcastPkts,ifOutUcastPkts,ifInOctets,ifOutOctets,ifLastChange,poll_time` — UWAGA: `/ports?device_id=` NIE filtruje, używamy tylko ścieżki per hostname; nieprawidłowe kolumny (`ifHC*`, `ifDiscards`, …) zwracają „Invalid columns”.
-- `GET /logs/eventlog/{hostname}?from=...&limit=5000&type=interface` — flapy (reference = port_id).
-- `GET /logs/syslog?device_id={id}&from=...&count=2000` — filtr per urządzenie działa po **`device_id`**
-  (ścieżka `/logs/syslog/{hostname}` zwraca pusto). `device_id` bierzemy z cache statystyk portów lub
-  z `GET /devices/{hostname}`. Komunikaty parsujemy typu „Port 1:22 link up, 1000Mbps FULL duplex”;
-  dopasowanie portu syslog ↔ ifName jest best-effort (po numerach portu, np. „1:22” ↔ „eth1/0/22”).
-- `GET /resources/fdb/{mac}/detail` — FDB per MAC; MAC na >1 porcie/switchu = plakietka FDB×>1.
-
-Cache w `storage/iptv-errors/`: `librenms-portstats.json`, `librenms-flaps.json`, `librenms-syslog.json`,
-`librenms-fdb.json` (TTL `librenms_cache_ttl`, backoff `fail-librenms.json` jak dla lokalizacji per MAC).
-
-## Progi alarmów
-
-Progi liczą się z historii migawek (`history.json`), z udziału w sumie błędów. Rytm dobowy podnosi wszystkie podsieci naraz — udział go znosi.
-Migawki z sumą > 500 nie liczą się do bazy. Baza: min. 6 h historii (36 migawek), inaczej status szary.
-
-| Alarm | Warunek |
-|---|---|
-| Skok sumy (czerwony) | suma ≥ 2× mediana z 12 migawek i ≥ 400 |
-| Skok sumy (żółty) | suma ≥ 1,5× mediana i ≥ 250 |
-| Podsieć | ≥ 10 błędów i ≥ 2× oczekiwany udział + 3; czerwony po 2 odczytach, żółty po 1 |
-| Grupa multicast (żółty) | ≥ 40 błędów i ≥ 3× oczekiwany udział + 3, 2 odczyty z rzędu |
-| Awaria dekodera (żółty) | `subnet_emergency` > 0, z czasem trwania |
-| Dekoder z dużą liczbą błędów (info) | ≥ 20 błędów w jednym odczycie; nie zmienia statusu |
-
-Uwagi:
-
-- Oczekiwany udział = mediana udziału z migawek bez skoków.
-- Progi dobrano na podstawie jednej doby. Po 7 dniach historii przelicz je ponownie.
-- Awaria: API SGT podaje tylko liczbę (model, podsieć), bez MAC. Widok `emg` pokazuje kandydatów z SMS SGT (ten model, IP z tej podsieci) — to założenie, nie dane z API. `in_cidr` matchuje tylko IPv4.
-- `errors` dekodera > 1000 to wartość odstająca — plakietka „odstająca”, nie liczy się jako błąd.
-
-## Źródła danych
-
-1. **API SGT** `GET {url}` — OpenMetrics: `device_errors`, `device_emergency`, `subnet_errors`, `subnet_emergency`, `stream_errors`.
-2. **API SGT** `GET {errors_url}` — ostatnie ~200 zdarzeń per dekoder (MAC, IP, model, grupa, `errors`, czas). Endpoint nieudokumentowany u SGT; znaczenie `errors` to założenie.
-3. **SMS SGT** przez `LMSJamboxPlugin` (XML-RPC `stbGetRegistered`, tylko odczyt): MAC → numer klienta SMS → klient LMS przez `customers.tv_cust_number`. Cache 10 min (`stb_cache_ttl`).
-4. **LibreNMS REST API v0** (opcjonalnie, `librenms_enabled=1`): `GET /ports?mac={mac}` (FDB) → port dostępowy → `GET /devices/{id}` → hostname przełącznika + `location`. Lokalizacja dekodera = lokalizacja przełącznika, do którego jest podłączony. Bez flagi żadne zapytanie nie jest wykonywane. Cache per MAC (`librenms_cache_ttl`).
-
-Lokalizacja dekodera w widoku `devices` (pierwsze niepuste źródło): LibreNMS (przełącznik + port) → LMS `macs → nodes.netdev → netdevices.location` → adres klienta LMS.
-
-## Test CLI korelacji LibreNMS (bez przeglądarki)
-
-```bash
-sudo -u apache php plugins/LMSIptvErrorsPlugin/bin/lms-iptv-errors-test-librenms.php -C /etc/lms/lms.ini
-# pojedynczy MAC:  --mac=00:1a:79:5b:d1:1d
-# wszystkie MAC-i z events.json:  --all
-# test port-level lokalnie, bez LMS/DB i sieci (fixture HTTP):  --mock
-```
-
-Bierze MAC-i dekoderów z błędami (`storage/iptv-errors/events.json`) i wypisuje `switch | port | lokalizacja` per MAC. Exit 0 gdy choć jeden MAC ma lokalizację, 2 gdy wszystkie `null`, 1 gdy LibreNMS wyłączone (`librenms_enabled`). Wynik na test-lms26: 25/25 w 0.5 s.
-
-Dodatkowo testuje metody port-level (`getPortStatsForDevices`, `getPortFlaps`, `getPortSyslog`,
-`getFdbDetailForMacs`) — w trybie rzeczywistym na hostách z cache `librenms.json` (max 3), w trybie
-`--mock` na fixture'ach (20 asercji: struktura wyników, parsowanie syslog, flapy 24 h/7 d, FDB multi,
-cache bez force = 0 wywołań HTTP). Exit 3 gdy któraś asercja zwróci FAIL.
-
-## Pliki robocze
-
-Katalog `storage/iptv-errors/` tworzy plugin, zapisuje użytkownik WWW, prawa 0600. Pliki zawierają dane klientów.
-
-| Plik | Zawartość |
-|---|---|
-| `cache.json` | ostatnia odpowiedź metryk |
-| `events.json` | ostatnie zdarzenia per dekoder (MAC) |
-| `stb.json` | dekodery z SMS SGT (MAC, numery klientów) |
-| `librenms.json` | cache lokalizacji per MAC z LibreNMS |
-| `librenms-portstats.json` | cache statystyk portów per switch (`/devices/{hostname}/ports`) |
-| `librenms-flaps.json` | cache surowych zdarzeń eventlog per switch (flapy 24 h/7 d) |
-| `librenms-syslog.json` | cache sparsowanych link up/down z syslog per switch (`device_id`) |
-| `librenms-fdb.json` | cache FDB per MAC (`/resources/fdb/{mac}/detail`, flaga multi) |
-| `fail-librenms.json` | backoff po błędzie API LibreNMS |
-| `history.json` | migawki 24 h (co 5 min) |
-| `history.lock` | blokada zapisu historii |
-| `fail-<źródło>.json` | ostatni błąd źródła; przez 90 s plugin go nie pyta ponownie |
+Nie ustawiaj `history_interval` poniżej `300`. Historia ma limit 288 migawek, więc krótszy odstęp skraca ją poniżej 24 h.
 
 ## Timer historii
 
-Timer zapisuje migawki co 5 min bez otwierania strony — Δ i wykresy 24 h mają dane od razu.
-Bez timera strona dopisuje migawkę przy otwarciu (max raz na `history_interval`).
+Timer zapisuje migawkę co 5 minut. Bez niego migawki powstają tylko wtedy, gdy ktoś otworzy stronę.
+
+1. Utwórz katalog roboczy:
+
+   ```bash
+   install -d -o apache -g apache -m 750 /var/www/html/lmsplus/storage/iptv-errors
+   /usr/sbin/restorecon -Rv /var/www/html/lmsplus/storage/iptv-errors   # tylko z SELinux
+   ```
+
+2. Skopiuj jednostki:
+
+   ```bash
+   cd /var/www/html/lmsplus/plugins/LMSIptvErrorsPlugin
+   cp bin/lms-plugin-iptv-errors-collect.{service,timer} /etc/systemd/system/
+   ```
+
+3. W skopiowanym pliku `.service` popraw `ReadWritePaths`. Wartość musi wskazywać istniejący katalog `storage` w LMS:
+
+   ```ini
+   ReadWritePaths=/var/www/html/lmsplus/storage/iptv-errors
+   ```
+
+   Jeśli masz inne ścieżki lub użytkownika, zmień też `User`, `WorkingDirectory` i `ExecStart`.
+
+4. Uruchom kolektor raz i włącz timer:
+
+   ```bash
+   systemctl daemon-reload
+   systemctl start lms-plugin-iptv-errors-collect.service
+   systemctl show lms-plugin-iptv-errors-collect.service -p Result   # Result=success
+   systemctl enable --now lms-plugin-iptv-errors-collect.timer
+   ```
+
+Test ręczny, z katalogu wtyczki: `sudo -u apache php bin/lms-iptv-errors-collect.php -C /etc/lms/lms.ini`.
+
+## Widoki
+
+| Zakładka | `view` | Zawartość | CSV |
+|---|---|---|:---:|
+| Podsumowanie | — | status, kafelki, „Wymaga reakcji” | |
+| Podsieci | `subnets` | błędy, udział, health, awarie, zmiany, wykres 24 h | ✓ |
+| Dekodery | `devices` | dekodery z ostatnich zdarzeń: MAC, IP, model, serial, lokalizacja, błędy, grupy, wykres 24 h, klient | ✓ |
+| Grupy multicast | `streams` | 15 największych grup, przycisk pokazuje wszystkie | ✓ |
+| Modele | `models` | błędy, udział, stawka błędów na zarejestrowany dekoder, awarie | ✓ |
+| Awarie | `emg` | kandydaci na dekoder w stanie awaryjnym | ✓ |
+| Klienci | `customers` | klienci z co najmniej 2 dekoderami na liście zdarzeń lub sumą co najmniej 20 błędów | |
+| Flapy portów | `flaps` | zmiany stanu portów z 24 h i liczba dekoderów z błędami na przełączniku ¹ | |
+| Porty | `ports` | porty z błędami, flapami lub bez linku ¹ | |
+| Mapa LMS | `loc_lms` | dekodery według współrzędnych węzłów klienta w LMS | |
+| Mapa LibreNMS | `loc_lnms` | dekodery według lokalizacji przełącznika, z danymi portu ¹ | |
+
+¹ Wymaga [LibreNMS](#integracja-z-librenms).
+
+**Narzędzia w widokach szczegółów:**
+
+- Filtr tekstowy zapisuje się w adresie (`&q=`). Klawisz `/` ustawia w nim kursor.
+- „Tylko z błędami” jest domyślnie włączone. W widoku „Awarie” wyłącz je, aby zobaczyć wszystkich kandydatów.
+- Kliknięcie nagłówka sortuje tabelę. Kliknięcie adresu MAC kopiuje go.
+- Mapy mają widok punktów i heatmapę. `&group=switch|subnet|location` grupuje dekodery.
+
+**Oznaczenia:**
+
+- **Δ** to zmiana względem migawki sprzed ok. 1 h.
+- **vs wczoraj** to zmiana względem migawki sprzed 23–25 h.
+- **Health** (0–100, 100 = najgorzej) składa się z trzech części: błędy względem najgorszej podsieci (50%), awaria (30%), wzrost Δ (20%).
+- **odstająca** oznacza wartość powyżej 1000 błędów. Wtyczka nie dolicza jej do błędów dekodera.
+
+## Status i progi alarmów
+
+| Status | Znaczenie |
+|---|---|
+| 🟢 zielony | brak pozycji do sprawdzenia |
+| 🟡 żółty | co najmniej jedna pozycja do sprawdzenia |
+| 🔴 czerwony | duży skok sumy błędów lub podsieć z alarmem w 2 kolejnych odczytach |
+| ⚪ szary | brak pozycji, ale historia jest za krótka do oceny progów |
+
+Progi porównują udział podsieci lub grupy w sumie błędów z jej typowym udziałem. Dzięki temu wieczorny wzrost we wszystkich podsieciach nie wywołuje alarmu.
+
+| Alarm | Warunek | Poziom |
+|---|---|---|
+| Skok sumy | ≥ 2 × mediana z 12 migawek i ≥ 400 błędów | czerwony |
+| Skok sumy | ≥ 1,5 × mediana i ≥ 250 błędów | żółty |
+| Podsieć | ≥ 10 błędów i ≥ 2 × oczekiwana liczba + 3 | żółty, po 2 odczytach czerwony |
+| Grupa multicast | ≥ 40 błędów i ≥ 3 × oczekiwana liczba + 3, 2 odczyty z rzędu | żółty |
+| Awaria dekodera | API zgłasza awarię w podsieci | żółty |
+| 3 podsieci z najwyższym health | health ≥ 30; działa bez historii | żółty |
+| Dekoder z wieloma błędami | ≥ 20 błędów w jednym odczycie | informacja |
+
+Progi z historii działają od 6 h i 36 migawek. Migawki z sumą powyżej 500 nie wchodzą do bazy porównania. Progi dobrano na podstawie jednej doby u jednego operatora, więc sprawdź je na własnych danych.
+
+Najgorsza podsieć z błędami zawsze ma health co najmniej 50. Dlatego status jest żółty, gdy błędy ma choć jedna podsieć.
+
+### Progi w konfiguracji
+
+Pozostałe progi z tabeli są stałe w kodzie.
+
+| Zmienna | Znaczenie | Domyślnie |
+|---|---|---|
+| `alert_threshold_min_baseline_hours` | minimalna długość historii, h | `6` |
+| `alert_threshold_max_usable_total` | największa suma błędów w bazie porównania | `500` |
+| `alert_threshold_spike_window` | liczba migawek do mediany skoku | `12` |
+| `alert_threshold_spike_bad_min` | minimalna suma dla czerwonego skoku | `400` |
+| `alert_threshold_spike_warn_min` | minimalna suma dla żółtego skoku | `250` |
+| `alert_threshold_prev_min_age` | minimalny wiek poprzedniego odczytu, s | `150` |
+
+## Integracja z LibreNMS
+
+Ustaw `librenms_enabled=1`, `librenms_url` i `librenms_api_token`. Wtyczka tylko odczytuje dane. Bez tych ustawień nie wysyła żadnych zapytań do LibreNMS.
+
+Wtyczka szuka adresu MAC dekodera w tablicy FDB i ustala przełącznik, port oraz lokalizację. Mapa pokazuje punkty, gdy lokalizacje w LibreNMS mają współrzędne GPS.
+
+Widok „Porty” pokazuje port, gdy spełnia on co najmniej jeden warunek:
+
+- ma niezerowy licznik `ifInErrors` lub `ifOutErrors`,
+- miał zmianę stanu w ostatnich 7 dniach,
+- jest włączony administracyjnie, ale nie ma linku.
+
+Plakietka **FDB×>1** oznacza MAC widoczny na więcej niż jednym porcie. Dopasowanie portu z sysloga (`1:22`) do nazwy interfejsu (`eth1/0/22`) używa numerów portu i może być niedokładne.
+
+<details>
+<summary>Używane endpointy API v0</summary>
+
+| Endpoint | Dane |
+|---|---|
+| `GET /ports/mac/{mac}` | port z FDB |
+| `GET /devices/{id}` | przełącznik i lokalizacja |
+| `GET /resources/locations` | współrzędne GPS |
+| `GET /resources/fdb/{mac}/detail` | wszystkie porty z danym MAC |
+| `GET /devices/{hostname}/ports?columns=…` | liczniki i stan portów |
+| `GET /logs/eventlog`, `GET /logs/eventlog/{hostname}` | zmiany stanu portów |
+| `GET /logs/syslog?device_id={id}` | ostatni link up/down |
+| `GET /ports/{id}` | nazwa portu dla zdarzenia |
+
+</details>
+
+### Test z linii poleceń
 
 ```bash
-cp bin/lms-plugin-iptv-errors-collect.{service,timer} /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now lms-plugin-iptv-errors-collect.timer
-systemctl is-active lms-plugin-iptv-errors-collect.timer   # active
+# z katalogu LMS; dekodery z ostatnich zdarzeń
+sudo -u apache php plugins/LMSIptvErrorsPlugin/bin/lms-iptv-errors-test-librenms.php -C /etc/lms/lms.ini
+# jeden adres MAC
+sudo -u apache php plugins/LMSIptvErrorsPlugin/bin/lms-iptv-errors-test-librenms.php -C /etc/lms/lms.ini --mac=02:00:5e:10:00:01
+# test na danych wbudowanych, bez LMS i sieci
+php plugins/LMSIptvErrorsPlugin/bin/lms-iptv-errors-test-librenms.php --mock
 ```
 
-Jednostka zakłada `/var/www/html/lmsplus`, użytkownika `apache`, `/etc/lms/lms.ini` — zmień w `.service` jeśli inne.
-Ręczny test: `sudo -u apache php bin/lms-iptv-errors-collect.php -C /etc/lms/lms.ini`.
+| Kod wyjścia | Znaczenie |
+|:---:|---|
+| `0` | znaleziono lokalizację co najmniej jednego dekodera; z `--mock`: test poprawny |
+| `1` | błąd konfiguracji lub LibreNMS wyłączone; z `--mock`: test niepoprawny |
+| `2` | nie znaleziono żadnej lokalizacji |
+| `3` | test danych portów nie przeszedł |
+
+## Źródła danych
+
+```mermaid
+flowchart LR
+    M["API SGT<br/>metryki"] --> P["LMSIptvErrorsPlugin"]
+    E["API SGT<br/>zdarzenia"] --> P
+    S["SMS SGT<br/>przez LMSJamboxPlugin"] -.-> P
+    L["LibreNMS<br/>API v0"] -.-> P
+    B[("Baza LMS")] --> P
+    P <--> C[("storage/iptv-errors<br/>cache i historia")]
+    P --> W["Strona Błędy IPTV"]
+    P --> K["Karta klienta"]
+```
+
+<sub>Linia przerywana oznacza źródło opcjonalne.</sub>
+
+| Źródło | Dane |
+|---|---|
+| API SGT, `url` | metryki OpenMetrics: `device_errors`, `device_emergency`, `subnet_errors`, `subnet_emergency`, `stream_errors` |
+| API SGT, `errors_url` | ok. 200 ostatnich zdarzeń: MAC, IP, model, grupa, błędy, czas. SGT nie dokumentuje tego adresu. |
+| SMS SGT | rejestr dekoderów: MAC → numer klienta → `customers.tv_cust_number` w LMS |
+| Baza LMS | klienci, węzły, adresy, przełączniki |
+| LibreNMS | patrz [Integracja z LibreNMS](#integracja-z-librenms) |
+
+**Lokalizacja dekodera** pochodzi z pierwszego źródła, które ma dane: LibreNMS, węzeł LMS z tym adresem MAC, adres klienta.
+
+**Mapy** pobierają w przeglądarce Leaflet z `unpkg.com` oraz kafelki z OpenStreetMap, Wikimedia lub CARTO. Jeśli używasz nagłówka CSP, dopuść te domeny.
+
+## Pliki robocze
+
+Wtyczka zapisuje pliki w `storage/iptv-errors/` w katalogu LMS, z prawami `0600`.
+
+| Plik | Zawartość |
+|---|---|
+| `cache.json` | ostatnie metryki |
+| `events.json` | ostatnie zdarzenia per dekoder |
+| `stb.json` | dekodery z SMS SGT |
+| `history.json` | migawki z 24 h |
+| `heavy-cache.json` | gotowe dane widoków szczegółów |
+| `librenms.json` | lokalizacje per MAC |
+| `librenms-locations.json` | współrzędne lokalizacji |
+| `librenms-events.json` | zdarzenia portów, widok „Flapy portów” |
+| `librenms-portstats.json` | liczniki portów |
+| `librenms-flaps.json` | zdarzenia per przełącznik |
+| `librenms-syslog.json` | link up/down z sysloga |
+| `librenms-fdb.json` | porty per MAC |
+| `fail-*.json` | ostatni błąd źródła; wstrzymuje kolejne zapytania na 90 s |
+| `*.lock` | blokady zapisu |
 
 ## Ograniczenia
 
-- `events` obejmuje ~200 ostatnich zdarzeń, nie wszystkie dekodery z błędami.
-- Δ jest puste przez pierwsze 30 min historii (porównanie z migawką sprzed ~1 h).
-- Progi działają po 6 h historii; wcześniej status szary.
-- Przycisk Odśwież pyta API max co 15 s (SMS max co 60 s).
-- Dopasowanie klientów zależy od SMS SGT i `customers.tv_cust_number` w LMS.
-
-## Błąd zapisu w storage (SELinux)
-
-Objaw: „Nie można zapisać …/storage/iptv-errors/cache.json” mimo praw `apache:apache`.
-Przyczyna: kontekst SELinux `httpd_sys_content_t` (tylko odczyt dla httpd). Pliki dostają go przy kopiowaniu spoza serwera WWW.
-
-```bash
-ls -lZ /var/www/html/lmsplus/storage/iptv-errors          # sprawdź kontekst
-sudo /usr/sbin/restorecon -Rv /var/www/html/lmsplus/storage/iptv-errors
-# gdy restorecon nie pomaga — reguła na stałe:
-sudo /usr/sbin/semanage fcontext -a -t httpd_sys_rw_content_t "/var/www/html/lmsplus/storage/iptv-errors(/.*)?"
-sudo /usr/sbin/restorecon -Rv /var/www/html/lmsplus/storage/iptv-errors
-```
-
-Po każdej ręcznej zmianie w `storage/iptv-errors` uruchom `restorecon -Rv` na tym katalogu. Dziennik odmów: `ausearch -m avc -ts recent`.
+- Lista dekoderów obejmuje ok. 200 ostatnich zdarzeń, nie wszystkie dekodery z błędami.
+- API SGT nie podaje MAC dekodera w awarii. Widok „Awarie” pokazuje dekodery tego samego modelu z tej samej podsieci.
+- Podsumowanie używa liczby dekoderów i klientów z ostatniego otwarcia widoku szczegółów. Te liczby mogą być nieaktualne.
+- Δ działa po 30 min historii, „vs wczoraj” po 23 h.
+- „Odśwież” pobiera metryki najwyżej co 15 s, a dane z SMS SGT i LibreNMS co 60 s.
+- Dopasowanie IP do podsieci działa tylko dla IPv4.
 
 ## Rozwiązywanie problemów
 
-| Objaw | Sprawdź |
+| Objaw | Co zrobić |
 |---|---|
-| „Nie można zapisać/utworzyć … storage/iptv-errors” | [SELinux](#błąd-zapisu-w-storage-selinux) |
-| HTTP 500 po włączeniu | log php-fpm (np. `/var/log/php-fpm/www-error.log`) |
-| „Brak klucza API” | `api_key` w sekcji `iptv-errors` (Konfiguracja → Interfejs) |
-| „HTTP 401” przy pobieraniu danych | klucz API w portalu SGT |
-| Brak pozycji w menu | uprawnienie „Błędy IPTV” + włączona wtyczka (menu TV, bez Jambox → Sieci IP) |
-| Dekodery bez klientów | `LMSJamboxPlugin` i `tv_cust_number` klienta |
-| Pusta kolumna Δ | poczekaj 30 min lub włącz timer |
-| Szary status „Za mało historii” | poczekaj 6 h lub włącz timer |
-| „Ostatnia migawka sprzed N min” | `systemctl status lms-plugin-iptv-errors-collect.timer` |
-| „Syntax error in template … Unexpected ?” | w szablonach Smarty nie używaj `?:`, tylko `{if}{else}` |
+| „Brak klucza API” | Ustaw `api_key` w sekcji `iptv-errors`. |
+| „API zwróciło HTTP 401” | Sprawdź klucz w portalu SGT i wpisz aktualny. |
+| „Nie można zapisać” lub „Nie można utworzyć katalogu” | Sprawdź właściciela katalogu i [SELinux](#selinux). |
+| Kolektor kończy się kodem `226/NAMESPACE` | Popraw `ReadWritePaths`: [Timer historii](#timer-historii), krok 3. |
+| „Ostatnia migawka historii jest sprzed … min” | Sprawdź `systemctl status lms-plugin-iptv-errors-collect.timer` i `journalctl -u lms-plugin-iptv-errors-collect.service`. |
+| Szary status | Poczekaj 6 h na historię i sprawdź timer. |
+| Brak pozycji w menu | Sprawdź uprawnienie „Błędy IPTV” i włączenie wtyczki. |
+| Dekodery bez klientów | Sprawdź `LMSJamboxPlugin` i numer klienta TV w LMS. |
+| Stary wygląd lub błąd szablonu po aktualizacji | Usuń z `templates_c/` w LMS pliki `*iptverrors*.php`. |
+| HTTP 500 | Sprawdź log PHP, np. `/var/log/php-fpm/www-error.log`. |
+
+### SELinux
+
+Katalog roboczy musi mieć kontekst z prawem zapisu dla serwera WWW. Pliki skopiowane spoza katalogu WWW często go nie mają.
+
+```bash
+ls -ldZ /var/www/html/lmsplus/storage/iptv-errors          # oczekiwany typ: httpd_sys_rw_content_t
+/usr/sbin/restorecon -Rv /var/www/html/lmsplus/storage/iptv-errors
+```
+
+Jeśli typ się nie zmienił, dodaj regułę na stałe:
+
+```bash
+/usr/sbin/semanage fcontext -a -t httpd_sys_rw_content_t "/var/www/html/lmsplus/storage/iptv-errors(/.*)?"
+/usr/sbin/restorecon -Rv /var/www/html/lmsplus/storage/iptv-errors
+```
+
+Odmowy pokazuje `/usr/sbin/ausearch -m avc -ts recent`.
 
 ## Licencja
 
-GPL-2.0-only — tak jak LMS-PLUS. Pełny tekst: [LICENSE](LICENSE). Historia zmian: [CHANGELOG.md](CHANGELOG.md).
+GPL-2.0-only, pełny tekst: [LICENSE](LICENSE). Historia zmian: [CHANGELOG.md](CHANGELOG.md).
