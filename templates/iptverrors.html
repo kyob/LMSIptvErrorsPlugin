@@ -55,7 +55,8 @@
             <a href="https://sms.sgtsa.pl/" target="_blank" rel="noopener noreferrer" class="lms-ui-button lms-ui-button-secondary"><i class="fas fa-up-right-from-square"></i> {trans('System SMS SGT')}</a>
             <label for="iptv-auto" title="{trans('Odświeża widok w tle co 60 s, bez przewijania strony')}"><input type="checkbox" id="iptv-auto"> {trans('Auto-odświeżanie co 60 s')}</label>
             {if $iptv.mode != ''}
-                <label for="iptv-only"><input type="checkbox" id="iptv-only" checked> {trans('Tylko z błędami')}</label>
+                {* Awarie: kandydat zwykle ma 0 błędów; Porty: lista ma już tylko porty problematyczne. Filtr ukrywałby wiersze. *}
+                {if $iptv.mode != 'emg' && $iptv.mode != 'ports'}<label for="iptv-only"><input type="checkbox" id="iptv-only" checked> {trans('Tylko z błędami')}</label>{/if}
                 {if $iptv.mode == 'devices'}<label for="iptv-multi"><input type="checkbox" id="iptv-multi"> {trans('Klient ma >1 STB z błędami')}</label>{/if}
                 {if $iptv.mode == 'devices'}<label for="iptv-silent" title="{trans('Pokaż tylko dekodery, których ostatnie zdarzenie jest starsze niż 24 h')}"><input type="checkbox" id="iptv-silent"> {trans('Cichy zanik (>24 h)')}</label>{/if}
                 <label for="iptv-q">{trans('Szukaj:')}
@@ -68,8 +69,8 @@
 
         {if $iptv.mode == ''}
             <div class="iptv-hero">
-                <div class="iptv-status {if $iptv.total_errors == 0}green{else}{$iptv.status}{/if}">
-                    <div class="ic"><i class="fas {if $iptv.total_errors == 0 || $iptv.status == 'green'}fa-circle-check{elseif $iptv.status == 'red'}fa-circle-xmark{elseif $iptv.status == 'yellow'}fa-triangle-exclamation{else}fa-circle-question{/if}"></i></div>
+                <div class="iptv-status {if $iptv.total_errors == 0 && $iptv.total_emergency == 0}green{else}{$iptv.status}{/if}">
+                    <div class="ic"><i class="fas {if $iptv.status == 'green' || ($iptv.total_errors == 0 && $iptv.total_emergency == 0)}fa-circle-check{elseif $iptv.status == 'red'}fa-circle-xmark{elseif $iptv.status == 'yellow'}fa-triangle-exclamation{else}fa-circle-question{/if}"></i></div>
                     <div>
                         <div class="t">{$iptv.status_text|escape}</div>
                         <div class="s">{trans('Suma błędów')}: {$iptv.total_errors}{if $iptv.baseline_ok}, {trans('typowo')} {$iptv.normal.low}–{$iptv.normal.high}{/if}</div>
@@ -114,14 +115,22 @@
             <h2 class="iptv-h">{trans('Szczegóły')}</h2>
             <div class="iptv-nav">
                 <a href="?m=iptverrors&view=subnets"><span class="ic"><i class="fas fa-network-wired"></i></span><span><div class="nm">{trans('Podsieci')}</div><div class="ct">{$iptv.subnets_with_errors} / {$iptv.subnets_total} {trans('z błędami')}</div></span>{if $iptv.subnets_alert_count > 0}<span class="pill bad">{$iptv.subnets_alert_count}</span>{/if}</a>
-                <a href="?m=iptverrors&view=devices"><span class="ic"><i class="fas fa-tv"></i></span><span><div class="nm">{trans('Dekodery')}</div><div class="ct">{$iptv.devices_count} {trans('z błędami')}</div></span>{if $iptv.heavy_devices > 0}<span class="pill">{$iptv.heavy_devices}</span>{/if}</a>
+                <a href="?m=iptverrors&view=devices"><span class="ic"><i class="fas fa-tv"></i></span><span><div class="nm">{trans('Dekodery')}</div><div class="ct">{if $iptv.heavy_ready}{$iptv.devices_count} {trans('z błędami')}{else}—{/if}</div></span>{if $iptv.heavy_devices > 0}<span class="pill">{$iptv.heavy_devices}</span>{/if}</a>
                 <a href="?m=iptverrors&view=streams"><span class="ic"><i class="fas fa-tower-broadcast"></i></span><span><div class="nm">{trans('Grupy multicast')}</div><div class="ct">{$iptv.streams_with_errors} / {$iptv.streams_total} {trans('z błędami')}</div></span>{if $iptv.streams_alert_count > 0}<span class="pill">{$iptv.streams_alert_count}</span>{/if}</a>
                 <a href="?m=iptverrors&view=models"><span class="ic"><i class="fas fa-microchip"></i></span><span><div class="nm">{trans('Modele')}</div><div class="ct">{count($iptv.models)} {trans('modeli')}</div></span></a>
-                <a href="?m=iptverrors&view=emg"><span class="ic"><i class="fas fa-triangle-exclamation"></i></span><span><div class="nm">{trans('Awarie')}</div><div class="ct">{trans('kandydaci')}: {count($iptv.emergency_candidates)}</div></span>{if $iptv.total_emergency > 0}<span class="pill bad">{$iptv.total_emergency}</span>{/if}</a>
-                <a href="?m=iptverrors&view=customers"><span class="ic"><i class="fas fa-users"></i></span><span><div class="nm">{trans('Klienci')}</div><div class="ct">{count($iptv.customers)} {trans('problematycznych')}</div></span>{if $iptv.customers_stats.total_multi_stb > 0}<span class="pill">{$iptv.customers_stats.total_multi_stb}</span>{/if}</a>
-                {if $iptv.librenms_on}<a href="?m=iptverrors&view=flaps"><span class="ic"><i class="fas fa-plug-circle-xmark"></i></span><span><div class="nm">{trans('Flapy portów')}</div><div class="ct">{count($iptv.flaps)} {trans('zdarzeń 24 h')}</div></span></a>{/if}
-                {if $iptv.librenms_on}<a href="?m=iptverrors&view=ports"><span class="ic"><i class="fas fa-ethernet"></i></span><span><div class="nm">{trans('Porty')}</div><div class="ct">{$iptv.ports_count} {trans('problematycznych')}</div></span></a>{/if}
+                <a href="?m=iptverrors&view=emg"><span class="ic"><i class="fas fa-triangle-exclamation"></i></span><span><div class="nm">{trans('Awarie')}</div><div class="ct">{trans('kandydaci')}: {if $iptv.heavy_ready}{count($iptv.emergency_candidates)}{else}—{/if}</div></span>{if $iptv.total_emergency > 0}<span class="pill bad">{$iptv.total_emergency}</span>{/if}</a>
+                <a href="?m=iptverrors&view=customers"><span class="ic"><i class="fas fa-users"></i></span><span><div class="nm">{trans('Klienci')}</div><div class="ct">{if $iptv.heavy_ready}{count($iptv.customers)} {trans('problematycznych')}{else}—{/if}</div></span>{if $iptv.customers_stats.total_multi_stb > 0}<span class="pill">{$iptv.customers_stats.total_multi_stb}</span>{/if}</a>
+                {if $iptv.librenms_on}<a href="?m=iptverrors&view=flaps"><span class="ic"><i class="fas fa-plug-circle-xmark"></i></span><span><div class="nm">{trans('Flapy portów')}</div><div class="ct">{if $iptv.heavy_ready}{count($iptv.flaps)} {trans('zdarzeń 24 h')}{else}—{/if}</div></span></a>{/if}
+                {if $iptv.librenms_on}<a href="?m=iptverrors&view=ports"><span class="ic"><i class="fas fa-ethernet"></i></span><span><div class="nm">{trans('Porty')}</div><div class="ct">{if $iptv.heavy_ready}{$iptv.ports_count} {trans('problematycznych')}{else}—{/if}</div></span></a>{/if}
             </div>
+
+            <p class="iptv-muted">
+                {if $iptv.heavy_ready}
+                    {trans('Liczby dekoderów, kandydatów, klientów i portów są sprzed (min):')} {$iptv.heavy_age_min}.
+                {else}
+                    {trans('„—”: brak danych z ostatniej godziny. Otwórz widok, aby je pobrać.')}
+                {/if}
+            </p>
 
             {if $iptv.insights || $iptv.hints}
                 <details class="iptv-more">
@@ -625,6 +634,7 @@
     window.__iptvMaps = {};
     window.setIptvTiles = function (containerId, provider) {
         var entry = window.__iptvMaps[containerId];
+        if (entry) { entry.provider = provider; }
         var src = TILE_SOURCES[provider] || TILE_SOURCES.osm;
         if (!entry) { return; }
         if (entry.layer) { entry.map.removeLayer(entry.layer); }
@@ -670,9 +680,13 @@
         var points = [];
         try { points = JSON.parse(el.getAttribute('data-points') || '[]'); } catch (e) { points = []; }
         if (!Array.isArray(points)) { points = []; }
+        // Auto-odświeżanie podmienia kontener: usuwamy starą mapę, zachowujemy jej widok i źródło kafelków.
+        var prev = window.__iptvMaps[containerId];
+        var prevView = prev ? { center: prev.map.getCenter(), zoom: prev.map.getZoom(), provider: prev.provider } : null;
+        if (prev) { prev.map.remove(); delete window.__iptvMaps[containerId]; }
         var map = L.map(el).setView([52.0, 19.0], 6);
         var layer = L.tileLayer(TILE_SOURCES.osm.url, { maxZoom: 19, attribution: TILE_SOURCES.osm.attr }).addTo(map);
-        window.__iptvMaps[containerId] = { map: map, layer: layer, markers: null, heat: null, points: [], maxCount: 1 };
+        window.__iptvMaps[containerId] = { map: map, layer: layer, markers: null, heat: null, points: [], maxCount: 1, provider: 'osm' };
         var bounds = [];
         // Kolor i rozmiar wg liczby błędów: <3 biały, 3-9 żółty, >=10 czerwony.
         function errColor(n) {
@@ -716,7 +730,8 @@
         // Domyślnie pokazujemy wszystkie punkty, ale nie bliżej niż maxZoom (przy skupionych
         // punktach fitBounds potrafił przybliżyć na jeden budynek).
         var fitAll = function () { map.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 }); };
-        fitAll();
+        if (prevView) { map.setView(prevView.center, prevView.zoom, { animate: false }); } else { fitAll(); }
+        if (prevView && prevView.provider !== 'osm') { window.setIptvTiles(containerId, prevView.provider); }
         // Przycisk „Pokaż wszystkie punkty” (centrowanie + zoom do pełnego zasięgu).
         var FitControl = L.Control.extend({
             options: { position: 'topleft' },
@@ -735,39 +750,58 @@
         map.addControl(new FitControl());
         // Leaflet mierzy kontener tylko przy starcie — gdy layout zmieni rozmiar później
         // (np. zmiana szerokości okna), kafelki zostają szare. invalidateSize to naprawia.
-        setTimeout(function () { map.invalidateSize(); }, 0);
-        setTimeout(function () { map.invalidateSize(); }, 300);
-        setTimeout(function () { map.invalidateSize(); }, 1000);
-        window.addEventListener('resize', function () { map.invalidateSize(); });
+        var resize = function () {
+            var e = window.__iptvMaps[containerId];
+            if (e && e.map === map) { map.invalidateSize(); }
+        };
+        setTimeout(resize, 0);
+        setTimeout(resize, 300);
+        setTimeout(resize, 1000);
         // Przywróć widok zapamiętany w localStorage (kółka / heatmapa).
         var savedMode = 'circles';
         try { savedMode = localStorage.getItem('iptv-map-view') || 'circles'; } catch (e) {}
         if (savedMode === 'heat') { window.setIptvViewMode(containerId, 'heat'); }
     };
-    // Przełącznik kafelków (adblock może blokować wybranego providera).
-    document.querySelectorAll('.iptv-tile-src').forEach(function (sel) {
-        sel.addEventListener('change', function () {
+    window.addEventListener('resize', function () {
+        Object.keys(window.__iptvMaps).forEach(function (k) { window.__iptvMaps[k].map.invalidateSize(); });
+    });
+    // Przełączniki kafelków i widoku (kółka / heatmapa). Delegacja na document — przeżywa auto-odświeżanie.
+    document.addEventListener('change', function (e) {
+        var sel = e.target;
+        if (!sel || !sel.classList) { return; }
+        if (sel.classList.contains('iptv-tile-src')) {
             window.setIptvTiles(sel.getAttribute('data-map'), sel.value);
-        });
-    });
-    // Przełącznik widoku mapy (kółka / heatmapa) — wybór zapisywany w localStorage.
-    document.querySelectorAll('.iptv-view-mode').forEach(function (sel) {
-        var saved = 'circles';
-        try { saved = localStorage.getItem('iptv-map-view') || 'circles'; } catch (e) {}
-        if (saved === 'heat') { sel.value = 'heat'; }
-        sel.addEventListener('change', function () {
-            try { localStorage.setItem('iptv-map-view', sel.value); } catch (e) {}
+        } else if (sel.classList.contains('iptv-view-mode')) {
+            try { localStorage.setItem('iptv-map-view', sel.value); } catch (err) {}
             window.setIptvViewMode(sel.getAttribute('data-map'), sel.value);
-        });
+        }
     });
+    function syncSelects() {
+        var saved = 'circles';
+        try { saved = localStorage.getItem('iptv-map-view') || 'circles'; } catch (err) {}
+        document.querySelectorAll('.iptv-view-mode').forEach(function (sel) { if (saved === 'heat') { sel.value = 'heat'; } });
+        document.querySelectorAll('.iptv-tile-src').forEach(function (sel) {
+            var entry = window.__iptvMaps[sel.getAttribute('data-map')];
+            if (entry) { sel.value = entry.provider; }
+        });
+    }
+    // Start po załadowaniu strony i po każdej podmianie treści przez auto-odświeżanie (iptverrors.js).
+    window.startIptvMap = function (containerId, emptyMsg, errorsLabel) {
+        var start = function () {
+            syncSelects();
+            window.initIptvMap(containerId, emptyMsg, errorsLabel);
+        };
+        window.addEventListener('load', start);
+        document.addEventListener('iptv:refreshed', start);
+    };
 })();
 {/literal}
 </script>
 {if $iptv.mode == 'loc_lms'}
-<script>window.addEventListener('load', function () { window.initIptvMap('iptv-map-lms', '{trans('Brak punktów z współrzędnymi')|escape:'javascript'}', '{trans('Dekodery z błędami')|escape:'javascript'}'); });</script>
+<script>window.startIptvMap('iptv-map-lms', '{trans('Brak punktów z współrzędnymi')|escape:'javascript'}', '{trans('Dekodery z błędami')|escape:'javascript'}');</script>
 {/if}
 {if $iptv.mode == 'loc_lnms' && $iptv.loc_lnms.has_gps}
-<script>window.addEventListener('load', function () { window.initIptvMap('iptv-map-lnms', '{trans('Brak punktów z współrzędnymi')|escape:'javascript'}', '{trans('Dekodery z błędami')|escape:'javascript'}'); });</script>
+<script>window.startIptvMap('iptv-map-lnms', '{trans('Brak punktów z współrzędnymi')|escape:'javascript'}', '{trans('Dekodery z błędami')|escape:'javascript'}');</script>
 {/if}
 {/if}
 

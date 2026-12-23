@@ -43,7 +43,11 @@ class IptvTimeline
             if (IptvMetrics::normalizeMac($e['mac'] ?? '') !== $mac) {
                 continue;
             }
-            $current = max($current, (int) ($e['errors'] ?? 0));
+            $errors = (int) ($e['errors'] ?? 0);
+            if ($errors > IptvMetrics::DEVICE_ANOMALY_MAX) {
+                continue; // wartość odstająca, nie błąd (tak samo jak w migawkach)
+            }
+            $current = max($current, $errors);
             $currentTs = max($currentTs, (int) ($e['ts'] ?? 0));
         }
         if ($currentTs > 0) {

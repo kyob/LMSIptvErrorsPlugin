@@ -22,7 +22,8 @@ class IptvMetrics
     const FORCE_MIN_AGE = 15; // sekundy: ?refresh nie pyta API częściej (metryki, zdarzenia)
     const FORCE_MIN_AGE_STB = 60; // jw. dla rejestru dekoderów z SMS
     const FAILURE_BACKOFF = 90; // sekundy bez ponownych zapytań po błędzie źródła
-    const HISTORY_KEEP = 288; // awaryjny limit liczby migawek (normalnie mieści się w HISTORY_TTL)
+    const HISTORY_KEEP = 576; // awaryjny limit liczby migawek: timer i strona, każde co 5 min przez 24 h
+    const HISTORY_MIN_INTERVAL = 300; // krótszy odstęp przepełniałby historię i skracał ją poniżej 24 h
     const HISTORY_TTL = 86400; // retencja historii po czasie: migawki starsze niż 24 h są odrzucane
     const MAX_RESPONSE_BYTES = 1048576; // 1 MB: limit rozmiaru odpowiedzi API
     const DEVICES_TOP_LIMIT = 100; // ile MAC-ów trafia do pola devices_top jednej migawki
@@ -40,7 +41,7 @@ class IptvMetrics
         $this->url = ConfigHelper::getConfig('iptv-errors.url', self::DEFAULT_URL);
         $this->key = trim((string) ConfigHelper::getConfig('iptv-errors.api_key', ''));
         $this->cache_ttl = (int) ConfigHelper::getConfig('iptv-errors.cache_ttl', 30);
-        $this->history_interval = (int) ConfigHelper::getConfig('iptv-errors.history_interval', 300);
+        $this->history_interval = max(self::HISTORY_MIN_INTERVAL, (int) ConfigHelper::getConfig('iptv-errors.history_interval', 300));
         $this->dir = STORAGE_DIR . DIRECTORY_SEPARATOR . 'iptv-errors';
     }
 

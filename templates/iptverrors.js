@@ -40,10 +40,17 @@
 
     function cellVal(row, idx) {
         var td = row.children[idx];
-        return td ? (td.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        if (!td) { return ''; }
+        var time = td.querySelector('time[datetime]');
+        if (time) { return time.getAttribute('datetime'); }
+        return (td.textContent || '').replace(/\s+/g, ' ').trim();
     }
 
-    function isNum(s) { return s !== '' && !isNaN(Number(s)); }
+    /* Liczba z komórki: "17", "▲+5", "▼-3", "16.7%", "-1 (-5.3%)"; null, gdy to nie liczba (IP, data, "—"). */
+    function numVal(s) {
+        var m = /^[▲▼+\s]*(-?\d+(?:[.,]\d+)?)\s*%?\s*(?:\([^)]*\))?$/.exec(s);
+        return m ? Number(m[1].replace(',', '.')) : null;
+    }
 
     function sortRows(table, idx, dir) {
         var tbody = table.tBodies[0];
@@ -57,9 +64,15 @@
         data.sort(function (a, b) {
             var va = cellVal(a, idx);
             var vb = cellVal(b, idx);
-            var cmp = (isNum(va) && isNum(vb))
-                ? Number(va) - Number(vb)
-                : va.localeCompare(vb, 'pl');
+            /* Brak danych zawsze na końcu, niezależnie od kierunku. */
+            var ea = va === '' || va === '—';
+            var eb = vb === '' || vb === '—';
+            if (ea || eb) { return ea === eb ? 0 : (ea ? 1 : -1); }
+            var na = numVal(va);
+            var nb = numVal(vb);
+            var cmp = (na !== null && nb !== null)
+                ? na - nb
+                : va.localeCompare(vb, 'pl', { numeric: true });
             return cmp * dir;
         });
         for (var j = 0; j < data.length; j++) { tbody.appendChild(data[j]); }
@@ -228,6 +241,7 @@
                 initPrefs();
                 initSortable();
                 apply();
+                document.dispatchEvent(new CustomEvent('iptv:refreshed'));
             }
         }).catch(function () { /* zostawiamy bieżący widok */ });
     }

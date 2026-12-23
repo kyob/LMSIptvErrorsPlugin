@@ -191,7 +191,7 @@ function mock_librenms_run($check)
             // GET /resources/fdb/{mac}/detail
             if (preg_match('#/resources/fdb/([^/]+)/detail#', $url, $m)) {
                 $mac = strtolower(urldecode($m[1]));
-                if ($mac === '00:1a:79:5b:d1:1d') {
+                if ($mac === '02:00:5e:00:00:1d') {
                     return array('status' => 'ok', 'count' => 1, 'ports_fdb' => array(
                         array('hostname' => 'sw1.test', 'sysName' => 'sw1.test', 'ifName' => 'eth1/0/24', 'ifAlias' => 'Klient X', 'updated_at' => date('Y-m-d H:i:s', $now - 60)),
                     ));
@@ -244,9 +244,9 @@ function mock_librenms_run($check)
     $check('syslog: device_id pobrane z portstats', (int) ($sl['sw1.test']['device_id'] ?? 0) === 56);
 
     // 4) FDB per MAC — wykrycie MAC na >1 switchu
-    $fdb = $lnms->getFdbDetailForMacs(array('00:1A:79:5B:D1:1D', 'aa:bb:cc:dd:ee:ff', '00:00:00:00:00:01'), true);
-    $check('fdb: mac1 pojedynczy port, multi=false', isset($fdb['00:1a:79:5b:d1:1d'])
-        && $fdb['00:1a:79:5b:d1:1d']['multi'] === false && count($fdb['00:1a:79:5b:d1:1d']['ports']) === 1);
+    $fdb = $lnms->getFdbDetailForMacs(array('02:00:5E:00:00:1D', 'aa:bb:cc:dd:ee:ff', '00:00:00:00:00:01'), true);
+    $check('fdb: mac1 pojedynczy port, multi=false', isset($fdb['02:00:5e:00:00:1d'])
+        && $fdb['02:00:5e:00:00:1d']['multi'] === false && count($fdb['02:00:5e:00:00:1d']['ports']) === 1);
     $check('fdb: mac2 na 2 switchach, multi=true', isset($fdb['aa:bb:cc:dd:ee:ff'])
         && $fdb['aa:bb:cc:dd:ee:ff']['multi'] === true && count($fdb['aa:bb:cc:dd:ee:ff']['ports']) === 2);
     $check('fdb: nieobecny MAC = null (404)', array_key_exists('00:00:00:00:00:01', $fdb) && $fdb['00:00:00:00:00:01'] === null);
@@ -260,7 +260,7 @@ function mock_librenms_run($check)
     $lnms->getPortStatsForDevices(array('sw1.test'));
     $lnms->getPortFlaps(array('sw1.test'), 24);
     $lnms->getPortSyslog(array('sw1.test'), 24);
-    $lnms->getFdbDetailForMacs(array('00:1a:79:5b:d1:1d'));
+    $lnms->getFdbDetailForMacs(array('02:00:5e:00:00:1d'));
     $check('cache: bez force = 0 nowych wywołań HTTP', MockIptvLibrenms::$calls === $calls_before);
 
     // 6) lokalizacje GPS + 404 nie może uruchomić wspólnego backoffu (blokował zdarzenia i porty)

@@ -21,6 +21,7 @@ require_once PLUGINS_DIR . '/LMSIptvErrorsPlugin/src/IptvDod.php';
 
 const IPTV_BASELINE_MIN_AGE = 1800; // porównanie z migawką starszą niż 30 min, najbliższą 1 h
 const IPTV_BASELINE_TARGET = 3600;
+const IPTV_HEAVY_MAX_AGE = 3600; // starszych danych szczegółowych podsumowanie nie pokazuje
 
 // SEC: akcje ze skutkiem ubocznym (refresh=1, action=csv) tylko na POST z tokenem CSRF.
 // Token = hash_hmac('sha256', session_id() . nazwa_akcji, klucz trzymany w sesji).
@@ -468,8 +469,8 @@ if ($data !== null) {
         if ($heavy_cache !== null && $heavy_fresh && !$iptv_force) {
             $H = $heavy_cache['data'];
         }
-    } elseif ($heavy_cache !== null) {
-        // Poza widokami devices/emg bierzemy ostatni zachowany wynik (bez przeliczania).
+    } elseif ($heavy_cache !== null && ($now - (int) $heavy_cache['fetched']) < IPTV_HEAVY_MAX_AGE) {
+        // Poza ciężkimi widokami bierzemy ostatni zachowany wynik (bez przeliczania); szablon podaje jego wiek.
         $H = $heavy_cache['data'];
     }
     if ($heavy && $H === null) {
@@ -1464,6 +1465,9 @@ if ($data !== null) {
         'subnets_alert_count' => count($subnet_alerts),
         'streams_alert_count' => count($stream_alerts),
         'heavy_devices' => $heavy_devices,
+        // Podsumowanie: czy są dane szczegółowe i ile mają minut (null = brak lub starsze niż IPTV_HEAVY_MAX_AGE).
+        'heavy_ready' => $heavy_ready,
+        'heavy_age_min' => !$heavy && $heavy_ready ? intdiv($now - (int) $heavy_cache['fetched'], 60) : null,
         'total_spark' => $spark('total_errors', $data['total_errors']),
         'devices' => $devices,
         'emergency_candidates' => $candidates,
@@ -1551,13 +1555,13 @@ if ($iptv_action === 'csv' && $data !== null) {
     header('Content-Disposition: attachment; filename="iptv-' . $table . '-' . date('Ymd-Hi', (int) $view['fetched']) . '.csv"');
     $fh = fopen('php://output', 'w');
     fwrite($fh, "\xEF\xBB\xBF");
-    fputcsv($fh, $head, ';');
+    fputcsv($fh, $head, ';', '"', '');
     // Wartości zaczynające się od = + - @ mogą być wykonane jako formuła w arkuszu. Dopisz apostrof.
     $safe = function ($v) {
         return is_string($v) && $v !== '' && strpos("=+-@\t\r", $v[0]) !== false ? "'" . $v : $v;
     };
     foreach ($out_rows as $r) {
-        fputcsv($fh, array_map($safe, $r), ';');
+        fputcsv($fh, array_map($safe, $r), ';', '"', '');
     }
     fclose($fh);
     exit;

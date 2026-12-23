@@ -15,10 +15,10 @@
   --alfa-primary: #171717;
   --alfa-primary-text: #fafafa;
   --alfa-hover: rgba(209, 209, 209, .5);
-  --alfa-info: #3b6fb6; --alfa-info: var(--alfa-info);
-  --alfa-warning: #9a6d00; --alfa-warning: var(--alfa-warning);
-  --alfa-error: #b00020; --alfa-error: var(--alfa-error);
-  --alfa-success: #1b7a3a; --alfa-success: var(--alfa-success);
+  --alfa-info: #3b6fb6;
+  --alfa-warning: #9a6d00;
+  --alfa-error: #b00020;
+  --alfa-success: #1b7a3a;
   --alfa-radius: 8px;
   --alfa-radius-sm: 6px;
   --alfa-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
