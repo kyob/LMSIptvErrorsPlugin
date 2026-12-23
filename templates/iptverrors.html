@@ -55,8 +55,8 @@
             <a href="https://sms.sgtsa.pl/" target="_blank" rel="noopener noreferrer" class="lms-ui-button lms-ui-button-secondary"><i class="fas fa-up-right-from-square"></i> {trans('System SMS SGT')}</a>
             <label for="iptv-auto" title="{trans('Odświeża widok w tle co 60 s, bez przewijania strony')}"><input type="checkbox" id="iptv-auto"> {trans('Auto-odświeżanie co 60 s')}</label>
             {if $iptv.mode != ''}
-                {* Awarie: kandydat zwykle ma 0 błędów; Porty: lista ma już tylko porty problematyczne. Filtr ukrywałby wiersze. *}
-                {if $iptv.mode != 'emg' && $iptv.mode != 'ports'}<label for="iptv-only"><input type="checkbox" id="iptv-only" checked> {trans('Tylko z błędami')}</label>{/if}
+                {* Awarie bez filtra: kandydat zwykle ma 0 błędów. W Portach filtr ukrywa porty, które tylko nie mają linku. *}
+                {if $iptv.mode != 'emg'}<label for="iptv-only"><input type="checkbox" id="iptv-only" checked> {if $iptv.mode == 'ports'}{trans('Tylko z błędami lub flapami')}{else}{trans('Tylko z błędami')}{/if}</label>{/if}
                 {if $iptv.mode == 'devices'}<label for="iptv-multi"><input type="checkbox" id="iptv-multi"> {trans('Klient ma >1 STB z błędami')}</label>{/if}
                 {if $iptv.mode == 'devices'}<label for="iptv-silent" title="{trans('Pokaż tylko dekodery, których ostatnie zdarzenie jest starsze niż 24 h')}"><input type="checkbox" id="iptv-silent"> {trans('Cichy zanik (>24 h)')}</label>{/if}
                 <label for="iptv-q">{trans('Szukaj:')}
