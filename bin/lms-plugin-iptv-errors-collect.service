@@ -16,4 +16,4 @@ PrivateDevices=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
-ReadWritePaths=/var/www/html/lmsplus/plugins/LMSIptvErrorsPlugin/storage/iptv-errors
+ReadWritePaths=/var/www/html/lmsplus/storage/iptv-errors
