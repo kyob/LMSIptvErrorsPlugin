@@ -47,7 +47,11 @@
                 {if $iptv.baseline_min !== null}| {trans('zmiana (Δ) względem ok.')} {$iptv.baseline_min} {trans('min temu')}{else}| {trans('Zmiany (Δ) pojawią się po zebraniu historii (ok. 30 min)')}{/if}
                 | {trans('historia')}: {$iptv.history_count} {trans('migawek')}{if $iptv.history_hours} ({$iptv.history_hours} h){/if}
             </span>
+        </form>
             <form method="post" action="?m=iptverrors&view={$iptv.mode|escape}" class="iptv-inline-form"><input type="hidden" name="refresh" value="1"><input type="hidden" name="iptv_csrf" value="{$iptv.csrf.refresh|escape}"><button type="submit" class="lms-ui-button lms-ui-button-secondary"><i class="fas fa-rotate"></i> {trans('Odśwież')}</button></form>
+        <form class="iptv-tools" method="get" action="?m=iptverrors">
+            <input type="hidden" name="m" value="iptverrors">
+            <input type="hidden" name="view" value="{$iptv.mode|escape}">
             <a href="https://sms.sgtsa.pl/" target="_blank" rel="noopener noreferrer" class="lms-ui-button lms-ui-button-secondary"><i class="fas fa-up-right-from-square"></i> {trans('System SMS SGT')}</a>
             <label for="iptv-auto" title="{trans('Odświeża widok w tle co 60 s, bez przewijania strony')}"><input type="checkbox" id="iptv-auto"> {trans('Auto-odświeżanie co 60 s')}</label>
             {if $iptv.mode != ''}
