@@ -85,9 +85,21 @@ function mock_librenms_run($check)
     class MockIptvLibrenms extends IptvLibrenms
     {
         public static $calls = 0;
+        public static $locations_404 = false;
 
         protected function fetchJson($url)
         {
+            // GET /resources/locations — każda inna ścieżka lokalizacji daje 404 jak prawdziwe API.
+            if (strpos($url, 'locations') !== false) {
+                self::$calls++;
+                if (self::$locations_404 || $url !== 'https://librenms.mock/api/v0/resources/locations') {
+                    throw new RuntimeException('LibreNMS API zwróciło HTTP 404', 404);
+                }
+                return array('status' => 'ok', 'count' => 2, 'locations' => array(
+                    array('id' => 1, 'location' => 'Piastow-10IIa', 'lat' => '50.1', 'lng' => '18.9'),
+                    array('id' => 2, 'location' => 'Bez GPS', 'lat' => null, 'lng' => null),
+                ));
+            }
             return $this->mock($url);
         }
 
@@ -230,6 +242,23 @@ function mock_librenms_run($check)
     $lnms->getPortSyslog(array('sw1.test'), 24);
     $lnms->getFdbDetailForMacs(array('00:1a:79:5b:d1:1d'));
     $check('cache: bez force = 0 nowych wywołań HTTP', MockIptvLibrenms::$calls === $calls_before);
+
+    // 6) lokalizacje GPS + 404 nie może uruchomić wspólnego backoffu (blokował zdarzenia i porty)
+    $locFile = $dir . DIRECTORY_SEPARATOR . 'librenms-locations.json';
+    $check('locations: tylko wpis z GPS', $lnms->getLocationsList() === array('Piastow-10IIa' => array('lat' => 50.1, 'lng' => 18.9)));
+    unlink($locFile);
+    MockIptvLibrenms::$locations_404 = true;
+    $lnms404 = new MockIptvLibrenms();
+    // Czyścimy cache odczytu w pamięci procesu, bo plik usunęliśmy ręcznie.
+    (function () {
+        self::$jsonCache = array();
+    })->bindTo(null, IptvLibrenms::class)();
+    $check('locations: 404 = null', $lnms404->getLocationsList() === null);
+    $check('locations: 404 bez pliku fail-librenms.json', !is_file($dir . DIRECTORY_SEPARATOR . 'fail-librenms.json'));
+    $calls_before = MockIptvLibrenms::$calls;
+    $check('locations: 404 zapamiętane w cache', $lnms404->getLocationsList() === null && MockIptvLibrenms::$calls === $calls_before);
+    $lnms404->getPortStatsForDevices(array('sw3.test'));
+    $check('locations: po 404 porty nadal pytają API', MockIptvLibrenms::$calls > $calls_before);
 }
 
 if (isset($CLI_OPTS['mock'])) {

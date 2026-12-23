@@ -83,7 +83,7 @@ Pierwszy ekran to podsumowanie dla NOC. Zakładki u góry przełączają widoki 
 | `models` | modele: błędy, udział, stawka błędów (błędy / zarejestrowane w SMS), awarie, Δ |
 | `emg` | kandydaci na dekoder w stanie awaryjnym |
 | `loc_lms` | mapa + tabela korelacji dekoderów z przełącznikami LMS (`netdevices`: nazwa, adres, GPS) |
-| `loc_lnms` | mapa + tabela korelacji dekoderów z lokalizacjami LibreNMS (wymaga `librenms_enabled=1`; mapa tylko gdy API udostępnia `/locations` z GPS). Dodatkowe kolumny per STB: błędy portu (ifInErrors+ifOutErrors), flapy portu 24 h, ostatni link up/down z syslog, plakietka FDB×>1 gdy MAC jest na więcej niż jednym porcie/switchu |
+| `loc_lnms` | mapa + tabela korelacji dekoderów z lokalizacjami LibreNMS (wymaga `librenms_enabled=1`; mapa tylko gdy API udostępnia `/resources/locations` z GPS). Dodatkowe kolumny per STB: błędy portu (ifInErrors+ifOutErrors), flapy portu 24 h, ostatni link up/down z syslog, plakietka FDB×>1 gdy MAC jest na więcej niż jednym porcie/switchu |
 | `ports` | diagnostyka port-level z LibreNMS (wymaga `librenms_enabled=1`): tabela problematycznych portów na switchach z dekoderami w błędach — patrz [Widok „Porty”](#widok-porty) |
 
 Narzędzia na każdym widoku: filtr tekstowy (`q` w URL), „Tylko z błędami”, auto-odświeżanie co 60 s, przycisk Odśwież, CSV przy tabelach, link do SMS SGT.

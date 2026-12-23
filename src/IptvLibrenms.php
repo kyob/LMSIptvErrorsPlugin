@@ -311,8 +311,9 @@ class IptvLibrenms
 
     /**
      * Lista lokalizacji LibreNMS z współrzędnymi GPS (do mapy): mapa nazwa lokalizacji => ['lat'=>float,'lng'=>float].
-     * Endpoint /api/v0/locations istnieje tylko w nowszych wersjach LibreNMS — gdy 404, zwracamy null
-     * (wtedy widok mapy LibreNMS pokazuje samą tabelę z adresami tekstowymi). Cache jak librenms.json.
+     * Endpoint: GET /resources/locations -> {locations: [{location, lat, lng}]}. LibreNMS zwraca 404 także
+     * przy braku lokalizacji — wtedy zwracamy null (widok mapy LibreNMS pokazuje samą tabelę z adresami
+     * tekstowymi) i pamiętamy to przez cache_ttl. Cache jak librenms.json.
      *
      * @return array|null
      */
@@ -325,13 +326,13 @@ class IptvLibrenms
         $now = time();
         if (is_array($cache) && isset($cache['fetched'], $cache['map'])
             && ($force || ($now - (int) $cache['fetched']) < $this->cache_ttl)) {
-            return $cache['map'];
+            return empty($cache['missing']) ? $cache['map'] : null;
         }
         try {
-            $res = $this->fetchJson($this->url . '/locations');
+            $res = $this->fetchJson($this->url . '/resources/locations');
             $map = array();
-            foreach ((array) ($res['data'] ?? array()) as $loc) {
-                $name = (string) ($loc['name'] ?? '');
+            foreach ((array) ($res['locations'] ?? array()) as $loc) {
+                $name = (string) ($loc['location'] ?? '');
                 if ($name === '' || !isset($loc['lat'], $loc['lng']) || !is_numeric($loc['lat']) || !is_numeric($loc['lng'])) {
                     continue;
                 }
@@ -340,10 +341,14 @@ class IptvLibrenms
             $this->writeJson('librenms-locations.json', array('fetched' => $now, 'map' => $map));
             return $map;
         } catch (Throwable $e) {
-            // 404 (brak endpointu w tej wersji) też ląduje w backoff — nie katujemy API przy każdym renderze.
+            // 404 dotyczy tylko lokalizacji: nie włączamy wspólnego backoffu, bo zablokowałby zdarzenia i porty.
+            if ($e->getCode() === 404) {
+                $this->writeJson('librenms-locations.json', array('fetched' => $now, 'map' => array(), 'missing' => true));
+                return null;
+            }
             error_log('[LMSIptvErrorsPlugin] librenms locations: ' . $e->getMessage());
             $this->markFailure($e->getMessage());
-            return is_array($cache) && isset($cache['map']) ? $cache['map'] : null;
+            return is_array($cache) && isset($cache['map']) && empty($cache['missing']) ? $cache['map'] : null;
         }
     }
 
@@ -407,7 +412,7 @@ class IptvLibrenms
         $res = $this->fetchJson($this->url . '/logs/eventlog?' . http_build_query(array(
             'from' => $from,
             'limit' => self::EVENTLOG_LIMIT,
-            'sortorder' => 'desc',
+            'sortorder' => 'DESC',
         )));
         $rows = $res['logs'] ?? ($res['data'] ?? array());
         if (!is_array($rows)) {
@@ -707,7 +712,7 @@ class IptvLibrenms
                     'from' => $from,
                     'limit' => self::EVENTLOG_LIMIT,
                     'type' => 'interface',
-                    'sortorder' => 'desc',
+                    'sortorder' => 'DESC',
                 ));
             }
             $res = $this->fetchJsonMulti($urls, false);
@@ -891,7 +896,7 @@ class IptvLibrenms
                     'device_id' => $did,
                     'from' => $from,
                     'count' => self::SYSLOG_COUNT,
-                    'sortorder' => 'desc',
+                    'sortorder' => 'DESC',
                 ));
             }
             $res = $urls ? $this->fetchJsonMulti($urls, false) : array();
@@ -1108,7 +1113,7 @@ class IptvLibrenms
             throw new RuntimeException('Błąd połączenia z LibreNMS API: ' . $err);
         }
         if ($code !== 200) {
-            throw new RuntimeException('LibreNMS API zwróciło HTTP ' . $code);
+            throw new RuntimeException('LibreNMS API zwróciło HTTP ' . $code, $code);
         }
         $json = json_decode($body, true);
         if (!is_array($json)) {
