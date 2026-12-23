@@ -122,3 +122,5 @@ $_LANG['STB →'] = 'STB →';
 $_LANG['Pokaż dekodery z błędami w tej podsieci'] = 'Pokaż dekodery z błędami w tej podsieci';
 $_LANG['Klient ma >1 STB z błędami'] = 'Klient ma >1 STB z błędami';
 $_LANG['Klient ma kilka dekoderów z błędami — prawdopodobnie problem po stronie klienta'] = 'Klient ma kilka dekoderów z błędami — prawdopodobnie problem po stronie klienta';
+$_LANG['Liczby dekoderów, kandydatów, klientów i portów są sprzed (min):'] = 'Liczby dekoderów, kandydatów, klientów i portów są sprzed (min):';
+$_LANG['„—”: brak danych z ostatniej godziny. Otwórz widok, aby je pobrać.'] = '„—”: brak danych z ostatniej godziny. Otwórz widok, aby je pobrać.';

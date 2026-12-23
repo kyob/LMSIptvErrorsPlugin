@@ -24,7 +24,7 @@ class IptvLibrenms
 {
     const FORCE_MIN_AGE = 60; // sekundy: refresh nie pyta API częściej niż raz na minutę
     const FAILURE_BACKOFF = 90; // sekundy bez ponownych zapytań po błędzie źródła
-    const MAX_RESPONSE_BYTES = 1048576; // 1 MB na jedno zapytanie
+    const MAX_RESPONSE_BYTES = 4194304; // 4 MB na jedno zapytanie (5000 wpisów eventlog to ponad 1 MB)
     const CONCURRENCY = 10; // ile równoległych requestów do API LibreNMS w batchu (curl_multi)
     const EVENTLOG_LIMIT = 5000; // max wpisów eventlog na jedno pobranie (list_logs domyślnie zwraca tylko 50)
     const FLAP_WINDOW = 300; // sekundy: zmiana stanu portu w obie strony w tym oknie = flap
@@ -49,11 +49,20 @@ class IptvLibrenms
 
     public function __construct()
     {
-        $this->enabled = (bool) ConfigHelper::getConfig('iptv-errors.librenms_enabled', false);
-        $this->url = rtrim(trim((string) ConfigHelper::getConfig('iptv-errors.librenms_url', 'https://librenms.alfa-system.net/api/v0')), '/');
+        $this->enabled = self::isTrue(ConfigHelper::getConfig('iptv-errors.librenms_enabled', false));
+        $this->url = rtrim(trim((string) ConfigHelper::getConfig('iptv-errors.librenms_url', '')), '/');
         $this->token = trim((string) ConfigHelper::getConfig('iptv-errors.librenms_api_token', ''));
         $this->cache_ttl = (int) ConfigHelper::getConfig('iptv-errors.librenms_cache_ttl', 600);
         $this->dir = STORAGE_DIR . DIRECTORY_SEPARATOR . 'iptv-errors';
+    }
+
+    /**
+     * Wartość logiczna z uiconfig: tekst "false" nie może włączać integracji.
+     */
+    private static function isTrue($value)
+    {
+        return $value === true
+            || in_array(strtolower(trim((string) $value)), array('1', 'true', 't', 'yes', 'y', 'on', 'tak', 'enabled'), true);
     }
 
     /**

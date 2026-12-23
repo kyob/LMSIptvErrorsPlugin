@@ -104,15 +104,13 @@ Ustawienia są w bazie: **Konfiguracja → Interfejs**, sekcja `iptv-errors`. Ni
 | `url` | adres metryk | `https://device-errors-api.sgt.net.pl/api/metrics` |
 | `errors_url` | adres zdarzeń per dekoder | `url` z końcówką `/errors` zamiast `/metrics` |
 | `cache_ttl` | cache metryk, zdarzeń i widoków szczegółów, w sekundach | `30` |
-| `history_interval` | minimalny odstęp migawek zapisywanych przez stronę, w sekundach | `300` |
+| `history_interval` | minimalny odstęp migawek zapisywanych przez stronę, w sekundach. Wartości poniżej `300` działają jak `300`. | `300` |
 | `stb_cache_ttl` | cache listy dekoderów z SMS SGT, w sekundach | `600` |
-| `librenms_enabled` | `1` włącza LibreNMS, `0` wyłącza. Nie wpisuj `false`: wtyczka odczyta to jako włączone. | wyłączone |
-| `librenms_url` | adres API, np. `https://librenms.example.com/api/v0` | **zawsze ustaw własny** |
+| `librenms_enabled` | `1` włącza LibreNMS, `0` wyłącza | wyłączone |
+| `librenms_url` | adres API, np. `https://librenms.example.com/api/v0` | brak, wymagany dla LibreNMS |
 | `librenms_api_token` | token API, wysyłany w nagłówku `X-Auth-Token` | brak |
 | `librenms_cache_ttl` | cache odpowiedzi LibreNMS, w sekundach | `600` |
 | `alert_threshold_*` | [progi alarmów](#progi-w-konfiguracji) | patrz tabela progów |
-
-Nie ustawiaj `history_interval` poniżej `300`. Historia ma limit 288 migawek, więc krótszy odstęp skraca ją poniżej 24 h.
 
 ## Timer historii
 
@@ -166,7 +164,7 @@ Test ręczny, z katalogu wtyczki: `sudo -u apache php bin/lms-iptv-errors-collec
 **Narzędzia w widokach szczegółów:**
 
 - Filtr tekstowy zapisuje się w adresie (`&q=`). Klawisz `/` ustawia w nim kursor.
-- „Tylko z błędami” jest domyślnie włączone. W widoku „Awarie” wyłącz je, aby zobaczyć wszystkich kandydatów.
+- „Tylko z błędami” jest domyślnie włączone. Widoki „Awarie” i „Porty” nie mają tego filtra.
 - Kliknięcie nagłówka sortuje tabelę. Kliknięcie adresu MAC kopiuje go.
 - Mapy mają widok punktów i heatmapę. `&group=switch|subnet|location` grupuje dekodery.
 
@@ -316,7 +314,7 @@ Wtyczka zapisuje pliki w `storage/iptv-errors/` w katalogu LMS, z prawami `0600`
 
 - Lista dekoderów obejmuje ok. 200 ostatnich zdarzeń, nie wszystkie dekodery z błędami.
 - API SGT nie podaje MAC dekodera w awarii. Widok „Awarie” pokazuje dekodery tego samego modelu z tej samej podsieci.
-- Podsumowanie używa liczby dekoderów i klientów z ostatniego otwarcia widoku szczegółów. Te liczby mogą być nieaktualne.
+- Podsumowanie bierze liczby dekoderów, kandydatów, klientów i portów z ostatniego otwarcia widoku szczegółów i podaje ich wiek. Po godzinie pokazuje „—”.
 - Δ działa po 30 min historii, „vs wczoraj” po 23 h.
 - „Odśwież” pobiera metryki najwyżej co 15 s, a dane z SMS SGT i LibreNMS co 60 s.
 - Dopasowanie IP do podsieci działa tylko dla IPv4.
