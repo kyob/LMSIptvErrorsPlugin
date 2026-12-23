@@ -86,6 +86,8 @@ function mock_librenms_run($check)
     {
         public static $calls = 0;
         public static $locations_404 = false;
+        public static $down = false; // cała usługa niedostępna
+        public static $port = 'eth1/0/1'; // port zwracany przez /ports/mac/{mac}
 
         protected function fetchJson($url)
         {
@@ -107,6 +109,14 @@ function mock_librenms_run($check)
         {
             $out = array();
             foreach ($urls as $k => $u) {
+                if (self::$down) {
+                    self::$calls++;
+                    if ($throwOnError) {
+                        throw new RuntimeException('LibreNMS API: HTTP 0 (' . $k . ')');
+                    }
+                    $out[$k] = array('error' => 'HTTP 0', 'code' => 0);
+                    continue;
+                }
                 $out[$k] = $this->mock($u);
             }
             return $out;
@@ -137,6 +147,16 @@ function mock_librenms_run($check)
                     ));
                 }
                 return array('error' => 'HTTP 404', 'code' => 404);
+            }
+            // GET /ports/mac/{mac} — MAC z końcówką :02 nie istnieje w FDB
+            if (preg_match('#/ports/mac/([^/?]+)$#', $url, $m)) {
+                if (substr(urldecode($m[1]), -3) === ':ff') {
+                    return array('error' => 'HTTP 500', 'code' => 500);
+                }
+                if (substr(urldecode($m[1]), -3) === ':02') {
+                    return array('error' => 'HTTP 404', 'code' => 404);
+                }
+                return array('status' => 'ok', 'ports' => array(array('device_id' => 56, 'ifName' => self::$port)));
             }
             // GET /devices/{host} (device_id dla syslog)
             if (preg_match('#/devices/([^/?]+)$#', $url, $m)) {
@@ -259,6 +279,76 @@ function mock_librenms_run($check)
     $check('locations: 404 zapamiętane w cache', $lnms404->getLocationsList() === null && MockIptvLibrenms::$calls === $calls_before);
     $lnms404->getPortStatsForDevices(array('sw3.test'));
     $check('locations: po 404 porty nadal pytają API', MockIptvLibrenms::$calls > $calls_before);
+
+    // 7) wiek liczony per wpis: MAC spoza FDB (null) nie odmładza pozostałych i sam jest cache'owany
+    $macs = array('02:00:5e:00:00:01', '02:00:5e:00:00:02');
+    $age_cache = function ($file, $seconds) use ($dir) {
+        $f = $dir . DIRECTORY_SEPARATOR . $file;
+        $j = json_decode((string) file_get_contents($f), true);
+        $j['fetched'] -= $seconds;
+        foreach ($j['ts'] as $k => $t) {
+            $j['ts'][$k] = $t - $seconds;
+        }
+        file_put_contents($f, json_encode($j));
+        (function () {
+            self::$jsonCache = array();
+        })->bindTo(null, IptvLibrenms::class)();
+    };
+    $lnms->getLocationsForMacs($macs);
+    $calls_before = MockIptvLibrenms::$calls;
+    $lnms->getLocationsForMacs($macs);
+    $check('wiek: null (404) też jest w cache', MockIptvLibrenms::$calls === $calls_before);
+    MockIptvLibrenms::$port = 'eth1/0/2';
+    $age_cache('librenms.json', 400);
+    $lnms->getLocationsForMacs(array('02:00:5e:00:00:03')); // nowy MAC w połowie TTL
+    $age_cache('librenms.json', 400);
+    $loc = $lnms->getLocationsForMacs($macs);
+    $check('wiek: nowy MAC nie odmładza starego wpisu', ($loc[$macs[0]]['port'] ?? '') === 'eth1/0/2');
+
+    $loc = $lnms->getLocationsForMacs(array('02:00:5e:00:00:ff', '02:00:5e:00:00:04'));
+    $check('częściowy błąd: pozostałe MAC-i mają wynik, brak backoffu', ($loc['02:00:5e:00:00:04']['port'] ?? '') === 'eth1/0/2'
+        && $loc['02:00:5e:00:00:ff'] === null && !is_file($dir . DIRECTORY_SEPARATOR . 'fail-librenms.json'));
+
+    // 8) awaria LibreNMS: jeden batch, potem backoff (także z force), stare dane zostają
+    $fail = $dir . DIRECTORY_SEPARATOR . 'fail-librenms.json';
+    foreach (array('librenms.json', 'librenms-portstats.json', 'librenms-flaps.json', 'librenms-syslog.json', 'librenms-fdb.json') as $f) {
+        $age_cache($f, 700);
+    }
+    MockIptvLibrenms::$down = true;
+    $calls_before = MockIptvLibrenms::$calls;
+    $loc = $lnms->getLocationsForMacs($macs, true);
+    $check('awaria: backoff zapisany', is_file($fail));
+    $check('awaria: ostatnia znana lokalizacja', ($loc[$macs[0]]['port'] ?? '') === 'eth1/0/2');
+    $st = $lnms->getPortStatsForDevices(array('sw1.test'), true);
+    $lnms->getPortFlaps(array('sw1.test'), 24, true);
+    $lnms->getPortSyslog(array('sw1.test'), 24, true);
+    $lnms->getFdbDetailForMacs(array('aa:bb:cc:dd:ee:ff'), true);
+    $check('awaria: kolejne metody nie pytają API', MockIptvLibrenms::$calls === $calls_before + count($macs));
+    $check('awaria: ostatnie znane statystyki portów', count($st['sw1.test']['ports'] ?? array()) === 2);
+    foreach (array(
+        'portstats' => function () use ($lnms) { $lnms->getPortStatsForDevices(array('sw1.test')); },
+        'flaps' => function () use ($lnms) { $lnms->getPortFlaps(array('sw1.test'), 24); },
+        'syslog' => function () use ($lnms) { $lnms->getPortSyslog(array('sw1.test'), 24); },
+        'fdb' => function () use ($lnms) { $lnms->getFdbDetailForMacs(array('aa:bb:cc:dd:ee:ff')); },
+    ) as $name => $call) {
+        unlink($fail);
+        (function () {
+            self::$jsonCache = array();
+        })->bindTo(null, IptvLibrenms::class)();
+        $call();
+        $check('awaria: ' . $name . ' zapisuje backoff', is_file($fail));
+    }
+
+    // 9) po powrocie usługi dane się odświeżają, backoff znika
+    MockIptvLibrenms::$down = false;
+    unlink($fail);
+    (function () {
+        self::$jsonCache = array();
+    })->bindTo(null, IptvLibrenms::class)();
+    $calls_before = MockIptvLibrenms::$calls;
+    $fl = $lnms->getPortFlaps(array('sw1.test'), 24);
+    $check('powrót: flapy pobrane ponownie', MockIptvLibrenms::$calls > $calls_before && $fl['sw1.test']['total'] === 2);
+    $check('powrót: brak backoffu', !is_file($fail));
 }
 
 if (isset($CLI_OPTS['mock'])) {
