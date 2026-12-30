@@ -25,6 +25,7 @@
 - Kolory stanów w CSS, zielony status przy dekoderze w awarii, wartości odstające na wykresie 24 h.
 - Sortowanie Δ, procentów i dat.
 - Ostrzeżenie `fputcsv` w PHP 8.4.
+- Ostrzeżenie Composera „Ambiguous class resolution” dla `ConfigHelper`.
 
 ## [1.0.0] - 2026-11-24
 
