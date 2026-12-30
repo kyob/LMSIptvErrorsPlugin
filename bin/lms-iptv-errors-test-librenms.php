@@ -65,8 +65,8 @@ function mock_librenms_run($check)
     }
     if (!class_exists('ConfigHelper')) {
         // Stub configu jak z uiconfig: LibreNMS włączone, mockowy URL i token.
-        class ConfigHelper
-        {
+        // Klasa anonimowa z aliasem: nazwana trafiłaby do classmap Composera w LMS obok prawdziwej ConfigHelper.
+        class_alias(get_class(new class {
             public static function getConfig($key, $default = null)
             {
                 $map = array(
@@ -77,7 +77,7 @@ function mock_librenms_run($check)
                 );
                 return array_key_exists($key, $map) ? $map[$key] : $default;
             }
-        }
+        }), 'ConfigHelper');
     }
     require_once dirname(__FILE__) . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'IptvMetrics.php';
     require_once dirname(__FILE__) . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'IptvLibrenms.php';
